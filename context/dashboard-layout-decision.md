@@ -33,11 +33,10 @@ the pickers, it has the same one here unless the grid gives a reason not to.
 
 ## Focus in the float
 
-- Typing is the default, as in a picker, so moving the selection has keys that work
-  while typing: `<C-h/j/k/l>`.
+- Moving the selection has keys that also work while typing a search: `<C-h/j/k/l>`.
 - Ending insert mode stays in the search box, as in a picker, so the search can be
   edited in normal mode.
-- Global mappings are covered in all three panes (`winter.keys`), because they act on the
+- Global mappings are covered in all three panes (`winter.ui.keys`), because they act on the
   windows behind. Winter's own keep working, as do keys that only stand for another.
 - `<C-w>` motions are remapped to lead only from pane to pane. Neovim's own would
   reach the windows behind.

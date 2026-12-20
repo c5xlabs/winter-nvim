@@ -32,16 +32,6 @@ function M.trap_focus(win, group)
   })
 end
 
----Build the argv that starts the CLI's dashboard.
----@param cfg Winter.Config
----@param global_args string[]
----@return string[]
-function M.build_argv(cfg, global_args)
-  local cli = require("winter.cli")
-  local subcommand = cli.runs_python(global_args) and { "dashboard" } or { "workspace", "dashboard" }
-  return cli.build_argv(cfg.winter_cmd, global_args, subcommand)
-end
-
 ---Close the dashboard and stop its process; no-op when it is not open.
 function M.close()
   local state = current
@@ -60,10 +50,11 @@ function M.close()
 end
 
 ---Toggle the dashboard.
----@param cfg Winter.Config
----@param opts? { winter_args?: string[], on_quit?: fun() } `on_quit` runs after the
---- dashboard is quit cleanly, not when it fails or its window is closed some other way
-function M.open(cfg, opts)
+---@param deps { config: Winter.Config, cli: winter.Cli }
+---@param opts? { on_quit?: fun() } `on_quit` runs after the dashboard is quit cleanly,
+--- not when it fails or its window is closed some other way
+function M.open(deps, opts)
+  local cfg = deps.config
   if current then
     local here = vim.api.nvim_win_is_valid(current.win)
       and vim.api.nvim_win_get_tabpage(current.win) == vim.api.nvim_get_current_tabpage()
@@ -73,7 +64,7 @@ function M.open(cfg, opts)
     end
   end
 
-  local root = require("winter.workspace").find_root_from_context()
+  local root = require("winter.core.workspace").find_root_from_context()
   if not root then
     vim.notify("winter.nvim: not inside a winter workspace", vim.log.levels.WARN)
     return
@@ -88,16 +79,13 @@ function M.open(cfg, opts)
     return
   end
 
-  local size = type(cfg.dashboard.size) == "table" and cfg.dashboard.size or { width = 0.9, height = 0.9 }
+  local size = cfg.dashboard.size
   local buf = vim.api.nvim_create_buf(false, true)
   local win = Snacks.win.new({
     buf = buf,
     position = "float",
     width = size.width,
     height = size.height,
-    border = cfg.dashboard.border,
-    title = cfg.dashboard.title,
-    title_pos = cfg.dashboard.title and "center" or nil,
     enter = true,
     minimal = true,
     keys = { q = false },
@@ -123,7 +111,7 @@ function M.open(cfg, opts)
       end)
     end,
   }
-  local argv = M.build_argv(cfg, (opts and opts.winter_args) or cfg.winter_args)
+  local argv = deps.cli:argv("dashboard")
   local job
   if vim.fn.has("nvim-0.11") == 1 then
     job_opts.term = true

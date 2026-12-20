@@ -5,6 +5,8 @@ local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
 
 -- Add the plugin root to runtimepath so `require("winter")` resolves
 vim.opt.rtp:prepend(root)
+-- Test support modules: `require("support.fakes")` and the like.
+package.path = root .. "/tests/?.lua;" .. root .. "/tests/?/init.lua;" .. package.path
 
 -- Bootstrap mini.nvim from the deps directory (downloaded by the Makefile)
 local mini_path = root .. "/.tests/mini.nvim"

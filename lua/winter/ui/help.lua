@@ -1,4 +1,4 @@
----@mod winter.help The dashboard's key help
+---@mod winter.ui.help The list of keys of the current pane
 ---@brief [[
 --- Lists the keys of the current pane at the bottom of the editor, as `?` does in the
 --- pickers. It reads the keymaps themselves, so configured keys are listed too.
@@ -60,7 +60,7 @@ function M.toggle(winhighlight)
   local cell = key_width + desc_width + 4
   local columns = math.max(1, math.floor((vim.o.columns - 4) / cell))
   local rows = math.ceil(#entries / columns)
-  local canvas = require("winter.preview").canvas()
+  local canvas = require("winter.ui.canvas").canvas()
   for row = 1, rows do
     local pieces = {}
     for column = 0, columns - 1 do
@@ -75,7 +75,7 @@ function M.toggle(winhighlight)
   end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
-  require("winter.preview").draw_buf(buf, canvas)
+  require("winter.ui.canvas").draw_buf(buf, canvas)
   local width = math.min(vim.o.columns - 2, cell * math.min(columns, math.ceil(#entries / rows)))
   local height = math.min(rows, vim.o.lines - 4)
   _win = vim.api.nvim_open_win(buf, false, {

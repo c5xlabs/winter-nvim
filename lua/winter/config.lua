@@ -16,9 +16,15 @@
 ---@field depth integer How many levels below each directory a workspace may sit (default: 4)
 
 ---@class Winter.DashboardConfig
----@field position? "float"|"tab" Float over the editor, or fill a tab (default: "float")
----@field size? { width: number, height: number } Size of the float: fractions of the editor, or cells when above 1 (default: 0.9 each)
----@field keys? table<string, string|false|fun(sel: winter.Selection, ctx: winter.ActionContext)> Keys to change: an action name from winter.actions, a function, or false
+---@field position "float"|"tab" Float over the editor, or fill a tab (default: "float")
+---@field size { width: number, height: number } Size of the float: fractions of the editor, or cells when above 1 (default: 0.9 each)
+---@field title string Title of the float (default: "Winter Dashboard")
+---@field keys? table<string, string|false|fun(sel: winter.Selection, ctx: winter.ActionContext)> Keys of the grid to change: an action name from winter.dashboard.actions, a function, or false
+---@field service_keys? table<string, string|false|fun(target: winter.ServiceTarget, ctx: winter.ActionContext)> The same for the services pane
+---@field refresh { status: integer, services: integer } How often to read the status and the services, in milliseconds (default: 30000 and 5000, as winter's own dashboard)
+---@field columns winter.DashColumns Comfortable widths of the grid's columns (default: 42 for repo names, 22 for the others)
+---@field services { width: integer, beside_from: integer } Width of the services pane, and the editor width from which it goes beside the grid rather than below (default: 50 and 120)
+---@field inactive_shade { dark: number, light: number } How much darker the panes without the keyboard are, on a dark and on a light background (default: 0.66 and 0.92)
 
 ---@class Winter.PickerConfig
 ---@field layout? string snacks.nvim layout name (e.g. "default", "ivy", "telescope")
@@ -53,6 +59,11 @@ M.defaults = {
   dashboard = {
     position = "float",
     size = { width = 0.9, height = 0.9 },
+    title = "Winter Dashboard",
+    refresh = { status = 30000, services = 5000 },
+    columns = { repo = 42, other = 22 },
+    services = { width = 50, beside_from = 120 },
+    inactive_shade = { dark = 0.66, light = 0.92 },
   },
   workspaces = {
     dirs = { "~" },
@@ -131,6 +142,16 @@ function M.validate(opts)
   if opts.dashboard then
     local d = opts.dashboard
     _validate("dashboard.keys", d.keys, "table", true)
+    _validate("dashboard.service_keys", d.service_keys, "table", true)
+    _validate("dashboard.title", d.title, "string", true)
+    for _, group in ipairs({ "refresh", "columns", "services", "inactive_shade" }) do
+      _validate("dashboard." .. group, d[group], "table", true)
+      for name, value in pairs(d[group] or {}) do
+        if type(value) ~= "number" or value <= 0 then
+          error(("winter.nvim: dashboard.%s.%s must be a positive number"):format(group, name), 2)
+        end
+      end
+    end
     _validate("dashboard.position", d.position, "string", true)
     if d.position ~= nil and d.position ~= "float" and d.position ~= "tab" then
       error(("winter.nvim: dashboard.position must be float or tab, got %q"):format(d.position), 2)

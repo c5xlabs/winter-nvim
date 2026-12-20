@@ -1,4 +1,4 @@
----@mod winter.keys Keeping global mappings out of the dashboard
+---@mod winter.ui.keys Keeping global mappings out of a view
 ---@brief [[
 --- Neovim cannot switch global mappings off for a buffer, so each one is covered by a
 --- mapping local to the buffer. Global mappings are written for files; in the dashboard

@@ -1,62 +1,71 @@
-# winter.nvim — implicit plugin patterns
+# winter.nvim — plugin patterns
 
-Short reference for the conventions that every feature module in this plugin follows. Read this before adding a new integration (diff viewer, dashboard, etc.).
+The conventions every module follows. Read before adding a feature, an action or a seam.
 
-## async-via-cli-seam
+## Composition root and injected clients
 
-All winter CLI calls go through `winter.cli.run_async`. This function:
+`lua/winter/init.lua` builds the clients from the config — `winter.core.cli.new({ cmd, args })`
+and `winter.core.git.new()` — and hands each feature a `deps` table: its config, its clients
+and the capabilities it may use (`switch_to`, `diff`, `pick`, `tui`, `find_root`). A feature
+reaches the editor's surroundings only through `deps`; nothing below `init.lua` reads
+`require("winter").config` or starts a process of its own.
 
-1. Builds the argv with `build_argv(winter_cmd, global_args, subcommand_args)`, enforcing the ordering `{ winter_cmd, <global_args...>, <subcommand_args...> }`.
-2. Invokes `vim.system(argv, { cwd = root, text = true }, on_exit)` off the UI thread.
-3. Delivers the raw `{ code, stdout, stderr }` result (or an error string) to the caller's `on_done` callback.
+- Per-use global args (`:WinterDashboard --winter=PATH`) become a client built for that use.
+- Tests build the same `deps` over fake clients (`tests/support/board.lua`).
 
-Feature modules do **not** call `vim.system` directly. Callers wrap UI work in `vim.schedule()` so it runs on the main thread.
+## The process seam
 
-`run_async` accepts an optional `runner` argument (the 6th parameter) that replaces `vim.system`. Inject a synchronous fake runner in tests to drive the async wiring deterministically — no real process, no network, no timing.
+`winter.core.process.system(argv, { cwd }, on_exit)` is the one place a process starts. The
+clients take a `runner` of that shape and a `schedule` (default `vim.schedule`), so results
+reach callers on the main loop. Tests pass a runner that answers from canned routes and a
+`schedule` that runs at once, so a call's result is observable when it returns.
 
-## pcall-wrap-Ex-commands
+- `winter.core.cli` owns every command's spelling, Rust and Python (`--winter=PATH`), and the
+  argv order `{ cmd, <global args...>, <subcommand...> }`. It turns output into values:
+  `status` succeeds on any document, since the CLI exits 1 for a dirty workspace.
+- `winter.core.git` runs read-only git with optional locks off, delivering nil on failure.
 
-Every `:cmd` call that touches user buffers, windows, or state is wrapped in `pcall`. Examples: `pcall(vim.fn.winrestview, view)`, `pcall(vim.api.nvim_buf_set_name, ...)`, `pcall(vim.cmd, "lclose")`. This prevents one bad call from raising an uncaught error and aborting the rest of the render pipeline.
+## Pure cores, thin shells
 
-The pattern is: try the operation, silently ignore a failure or emit a WARN notification, continue. Do not re-raise.
+Logic that can be pure is: `status/` (document, cells), `dashboard/grid`, `navigation`,
+`search`, `services`, `layout`, and the preview builders of the pickers and `diff`. They take
+values and return values, and have unit specs. The shells — `dashboard/init` (controller),
+`view` (windows), `paint` (extmarks), `keymaps` — wire them to Neovim and are covered by
+component specs that press real keys.
 
-## degrade-don't-error
+## Open for extension
 
-When an optional dependency is absent, the plugin degrades to a reduced capability rather than raising an error.
+- Dashboard actions are a registry (`dashboard/actions.lua`): `fun(sel, ctx)`, bound by name in
+  `default_keys`/`default_service_keys` or by a user's `dashboard.keys`/`service_keys`, which
+  also take functions and `false`. Actions reach the dashboard only through `ctx`.
+- Tunables live in `config.lua` with defaults and validation, and are passed down: refresh
+  intervals, column widths, the services pane's size and placement, shading, title.
 
-- Missing codediff renderer → `load_codediff()` notifies with ERROR and returns `nil`. The caller returns early; no crash.
-- `health.lua` probes the codediff API at `:checkhealth` time so mismatches are surfaced before the user opens a diff.
+## Degrade, don't error
 
-## feature module shape
+An absent optional dependency or a failed command is a notification, never an exception:
+missing codediff, snacks or CLI; an unreadable workspace; a failed service command. Calls
+that touch windows and buffers the plugin does not own are wrapped in `pcall`.
 
-Each integration lives in `lua/winter/<feature>.lua` and follows:
+## Events
 
-- `M.open(cfg, opts, runner?)` — the primary entry point, takes the plugin config and an options table. The optional `runner` argument is the injected CLI runner for tests.
-- Pure helpers (arg builders, parsers) are exposed directly on `M` so they can be unit-tested without touching the UI. Examples: `diff.build_specs`, `diff.build_roots`.
-- Module-level state is stored in local variables (e.g. `_last_status` in dashboard.lua for status caching); buffer-local state goes in `vim.b[bufnr][STATE_KEY]`.
-- Each feature fires a namespaced `User Winter<Feature>*` autocmd after render so callers can attach keymaps or react without the plugin forcing any. Actual events: `WinterDiffOpened`, `WinterDashboardOpened`, `WinterDashboardRefreshed`, `WinterDashboardSelectionChanged`.
+Each feature announces itself with `User Winter<Feature>*` autocmds and changes nothing
+outside its own windows: `WinterDiffOpened`, `WinterDashboardOpened`,
+`WinterDashboardRefreshed`, `WinterDashboardSelectionChanged`.
 
-## root discovery
+## Root discovery
 
-All feature modules share `workspace.find_root_from_context()`:
-
-1. Tries the current buffer's file directory (`nvim_buf_get_name(0)` → `fnamemodify(:p:h)`).
-2. Falls back to `vim.fn.getcwd()` for unnamed / scratch buffers.
-
-The root is the first ancestor directory containing a `.winter/` directory. This matches the winter CLI's own convention — no `tools/winter-cli/` or `config.toml` required.
+`winter.core.workspace.find_root_from_context()`: a workspace pinned to the current buffer
+first, while the working directory stays inside it; then the nearest ancestor of the
+buffer's file — else of the working directory — that holds `.winter/config.toml`. Services
+leave a bare `.winter/` in environments, which does not count.
 
 ## CLI contract
 
-The dashboard and its diff actions are coupled to the `winter workspace status --json` output at `schema_version: 1`. The specific fields consumed are:
-
-| Field | Used for |
-|---|---|
-| `wt.main_branch` | gate for cyan/orange tracking markers (diverged vs upstream) |
-| `wt.upstream` | same gate — compared against `"origin/" .. main_branch` |
-| `wt.tracking_ahead` / `wt.tracking_behind` | divergence indicator `[+A, -B]` |
-| `wt.tracking_ref_present` | unborn-upstream indicator `[+]` |
-| `env.extensions` | badge values rendered in `WinterDashBadge` |
-
-The service pane reads `envs[] {env, port_base, services[] {name, state, health, ports}}` from `winter workspace service status --json`.
-
-See `workspace:/context/winter/cli/usage/ws/status.md` for the full `ws status --json` wire contract. When the CLI schema changes, re-verify these field paths before shipping.
+The views read `winter workspace status --json`; `winter.status.document` lists the fields.
+The tracking markers depend on `main_branch`, `upstream`, `tracking_ahead`,
+`tracking_behind` and `tracking_ref_present`; environment badges on `extensions`. The
+services pane reads `envs[] { env, port_base, services[] { name, state, health, ports } }`
+from `winter workspace service status --json`. See
+`workspace:/context/winter/cli/usage/ws/status.md` for the wire contract, and re-verify these
+fields when the CLI schema changes.

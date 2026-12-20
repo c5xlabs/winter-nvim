@@ -1,4 +1,4 @@
----@mod winter.search Fuzzy matching for the dashboard's search box
+---@mod winter.dashboard.fuzzy Fuzzy matching for the dashboard's search box
 ---@brief [[
 --- A query matches when its letters appear in order, as in the pickers. Matches
 --- are ranked by how few pieces the query breaks into, so "betacontext" finds

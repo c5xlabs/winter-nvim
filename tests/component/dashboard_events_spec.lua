@@ -1,0 +1,92 @@
+-- What the dashboard tells listeners, and how it reports trouble.
+
+local expect = MiniTest.expect
+local T = MiniTest.new_set()
+
+local board = require("support.board")
+local feed = board.feed
+
+---Record the data of User events while `fn` runs.
+local function heard(patterns, fn)
+  local got = {}
+  local group = vim.api.nvim_create_augroup("test_dashboard_events", { clear = true })
+  for _, pattern in ipairs(patterns) do
+    got[pattern] = {}
+    vim.api.nvim_create_autocmd("User", {
+      group = group,
+      pattern = pattern,
+      callback = function(event)
+        table.insert(got[pattern], event.data)
+      end,
+    })
+  end
+  local ok, err = pcall(fn)
+  vim.api.nvim_del_augroup_by_id(group)
+  if not ok then
+    error(err, 0)
+  end
+  return got
+end
+
+T["opening and reading the status are announced with the buffer"] = function()
+  local buf
+  local got = heard({ "WinterDashboardOpened", "WinterDashboardRefreshed" }, function()
+    board.with("float", function(dashboard)
+      buf = vim.fn.bufnr("winter://dashboard")
+      dashboard.refresh()
+    end)
+  end)
+  expect.equality(got.WinterDashboardOpened, { { buf = buf } })
+  expect.equality(#got.WinterDashboardRefreshed >= 2, true)
+  expect.equality(got.WinterDashboardRefreshed[1], { buf = buf })
+end
+
+T["a change of selection is announced; a move past the edge is not"] = function()
+  local got
+  board.with("float", function()
+    feed("/alphaapi<CR>")
+    got = heard({ "WinterDashboardSelectionChanged" }, function()
+      feed("l")
+      feed("l")
+    end).WinterDashboardSelectionChanged
+  end)
+  expect.equality(#got, 1)
+  expect.equality(got[1].selection, {
+    kind = "worktree",
+    env = "beta",
+    repo = "api",
+    label = "beta/api",
+    path = board.ROOT .. "/beta/api",
+  })
+end
+
+T["the selection is nil before the first status, and for another buffer"] = function()
+  local dashboard = require("winter.dashboard")
+  board.with("float", function()
+    expect.equality(dashboard.get_selection(99999), nil)
+    expect.equality(dashboard.get_selection(vim.fn.bufnr("winter://dashboard")) ~= nil, true)
+  end)
+  board.with("float", function()
+    expect.equality(dashboard.get_selection(), nil)
+  end, { root = "/fake/unread", routes = { { "workspace status", function() end } } })
+end
+
+T["trouble reading the status, or no workspace, is reported"] = function()
+  local notes = {}
+  board.stubbed(vim, "notify", function(message, level)
+    notes[#notes + 1] = { message, level }
+  end, function()
+    board.with("float", function() end, {
+      root = "/fake/broken",
+      routes = { { "workspace status", { code = 2, stderr = "config is broken" } } },
+    })
+    local deps = board.deps()
+    deps.find_root = function() end
+    require("winter.dashboard").open(deps)
+  end)
+  expect.equality(notes[1], { "winter.dashboard: config is broken", vim.log.levels.ERROR })
+  expect.equality(notes[2], { "winter.nvim: not inside a winter workspace", vim.log.levels.WARN })
+  expect.equality(require("winter.dashboard").is_open(), false)
+end
+
+return T

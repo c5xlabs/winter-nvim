@@ -137,8 +137,19 @@ require("winter").setup({
   dashboard = {
     position = "float",  -- or "tab"
     size = { width = 0.9, height = 0.9 },  -- of the float: fractions, or cells when above 1
+    title = "Winter Dashboard",
     -- Change keys: an action name, a function(sel, ctx), or false to unmap.
     keys = {},
+    -- The same in the services pane, where sel is the selected scope or service.
+    service_keys = {},
+    -- How often the status and the services are read, in milliseconds.
+    refresh = { status = 30000, services = 5000 },
+    -- Comfortable widths of the grid's columns, as far as the window allows.
+    columns = { repo = 42, other = 22 },
+    -- Width of the services pane, and the editor width from which it goes beside the grid.
+    services = { width = 50, beside_from = 120 },
+    -- How much darker the panes without the keyboard are, on dark and light backgrounds.
+    inactive_shade = { dark = 0.66, light = 0.92 },
   },
 })
 ```
@@ -325,8 +336,9 @@ dashboard = {
 },
 ```
 
-`sel` has `kind`, `env`, `repo`, `label` and `path`. See
-`lua/winter/actions.lua` for the action names and `ctx`.
+`sel` has `kind`, `env`, `repo`, `label` and `path`. `dashboard.service_keys` does
+the same in the services pane, where `sel` is `{ env, service? }`. See
+`lua/winter/dashboard/actions.lua` for the action names and `ctx`.
 
 #### `:WinterDashboardDiff [scope] [mode]`
 
@@ -358,7 +370,7 @@ require("winter").dashboard_diff({ scope = "repo", mode = "branch" })
 require("winter").dashboard_diff({ scope = "env",  mode = "uncommitted" })
 ```
 
-The `_last_status` cache in `dashboard.lua` means the quick-diff keymaps reuse the already-fetched status — no extra CLI round-trip when pressing any of the diff keys (`d`/`D`, `a`/`A`, `s`/`S`, `e`/`E`) after the dashboard renders.
+The quick-diff keys (`d`/`D`, `a`/`A`, `s`/`S`, `e`/`E`) hand the status already on screen to the diff, so there is no extra CLI round-trip.
 
 #### Dashboard state colors
 
@@ -417,9 +429,21 @@ vim.api.nvim_create_autocmd("User", {
 ```lua
 require("winter").setup({
   dashboard = {
-    position = "float", -- or "tab"
-    size = { width = 0.9, height = 0.9 }, -- of the float: fractions, or cells when above 1
-    keys = {}, -- see "Dashboard keymaps"
+    position = "float",  -- or "tab"
+    size = { width = 0.9, height = 0.9 },  -- of the float: fractions, or cells when above 1
+    title = "Winter Dashboard",
+    -- Change keys: an action name, a function(sel, ctx), or false to unmap.
+    keys = {},
+    -- The same in the services pane, where sel is the selected scope or service.
+    service_keys = {},
+    -- How often the status and the services are read, in milliseconds.
+    refresh = { status = 30000, services = 5000 },
+    -- Comfortable widths of the grid's columns, as far as the window allows.
+    columns = { repo = 42, other = 22 },
+    -- Width of the services pane, and the editor width from which it goes beside the grid.
+    services = { width = 50, beside_from = 120 },
+    -- How much darker the panes without the keyboard are, on dark and light backgrounds.
+    inactive_shade = { dark = 0.66, light = 0.92 },
   },
 })
 ```
@@ -541,13 +565,29 @@ future visits automatically restore your layout).
 
 ## Extending
 
-winter.nvim uses a feature-module architecture: each integration lives in
-`lua/winter/<feature>.lua` with a corresponding `M.<feature>(opts?)` entry
-point in `lua/winter/init.lua` and a `:Winter <feature>` subcommand in
-`plugin/winter.lua`. Adding a new feature is a clean, obvious addition to each
-of those three files.
+`lua/winter/init.lua` is the composition root: it builds the clients of the winter
+CLI and of git from the config and hands each feature what it needs. Features never
+start a process themselves, so each one runs in the tests on fake clients.
 
-See [context/patterns.md](./context/patterns.md) for the implicit conventions every feature module follows (async-via-cli-seam, pcall-wrap-Ex-commands, degrade-don't-error, feature module shape, and root discovery).
+```
+lua/winter/
+  init.lua, config.lua   public API and composition root; defaults and validation
+  core/                  the outside world: process, cli (command spellings), git,
+                         workspace (root discovery), session (switching directory)
+  status/                the status document, and how a checkout's state is written
+  ui/                    canvas, highlights, cursor, help, keeping global keys out
+  dashboard/             controller (init), grid, navigation, search, services,
+                         layout, view (windows), paint, keymaps, actions
+  pickers/               worktrees and workspaces pickers
+  diff.lua, tui.lua      codediff adapter; winter's own dashboard in a float
+```
+
+A new action is a function in `dashboard/actions.lua`, bound by name in
+`default_keys` or in a user's `dashboard.keys`. A new feature is a module with an
+`open(deps)` entry point, a function in `init.lua` that builds its deps, and a
+`:Winter <feature>` subcommand in `plugin/winter.lua`.
+
+See [context/patterns.md](./context/patterns.md) for the conventions every module follows.
 
 ---
 
@@ -586,25 +626,16 @@ make deps       # clone mini.nvim into .tests/ (one-time)
 make test       # run mini.test suite with headless Neovim
 ```
 
-Tests are written with [mini.test](https://github.com/echasnovski/mini.nvim/blob/main/readmes/mini-test.md) and live under `tests/winter/`.
+Tests are written with [mini.test](https://github.com/echasnovski/mini.nvim/blob/main/readmes/mini-test.md):
 
-The test suite covers:
-- `setup()` config merging and default preservation
-- `config.validate()` — per-field validation with correct error messages; `diff.layout` accepted/rejected
-- `cli.build_argv()` — argument ordering (global args before subcommand)
-- `cli.run_async()` — injected callback-style fake runner driven synchronously
-  (no real process needed)
-- `worktrees.parse_items()` — pure JSON parsing, with and without status fields
-- `worktrees.fetch_async()` — async fetch wired through the fake runner
-- `workspace.find_root()` — directory walking with a tmp filesystem fixture
-- `session.session_file()` — deterministic slugification
-- `worktrees()` — clean notification when outside a workspace
-- `diff.build_specs()` — pure spec building (basic, repo filter, missing dirs, unknown env)
-- `diff.build_roots()` — pure root building (basic, repo filter, missing dirs, unknown env)
-- `diff.open()` — codediff spy tests (branch/uncommitted/staged dispatch), degrade notify when
-  codediff absent, `WinterDiffOpened` event fires with correct data, CLI fetch argv shape
-- Dashboard: buffer attributes, keymaps, refresh flow, status parsing, selection navigation,
-  quick-diff dispatch (`d`/`D`, `a`/`A`, `s`/`S`, `e`/`E`), `o` open-session action, `:WinterDashboardDiff` command
+- `tests/unit/` — one spec per module of pure logic: command spellings and parsing,
+  status cells, the grid, navigation, search, services, layout, diff specs, previews.
+- `tests/component/` — the dashboard and the commands driven with real keys, on fake
+  clients: windows and focus, search, actions and their configuration, services,
+  events.
+- `tests/support/` — shared fixtures (`fixtures.lua`), fake processes and clients
+  that answer at once (`fakes.lua`), and a driver that opens the dashboard on them
+  (`board.lua`). No spec starts a real process or reaches the network.
 
 ---
 

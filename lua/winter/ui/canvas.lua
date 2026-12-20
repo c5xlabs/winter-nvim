@@ -1,12 +1,12 @@
----@mod winter.preview Shared drawing for the pickers' preview panes
+---@mod winter.ui.canvas Lines with highlights, laid out before they are drawn
 ---@brief [[
 --- A canvas collects lines and highlight spans without touching the UI, so
---- layouts stay pure and testable. `draw` puts a finished canvas on screen.
+--- layouts stay pure and testable. `draw_buf` puts a finished canvas in a buffer.
 ---@brief ]]
 
 local M = {}
 
-local ns = vim.api.nvim_create_namespace("winter_preview")
+local ns = vim.api.nvim_create_namespace("winter_canvas")
 
 ---@class winter.Canvas
 ---@field lines string[]
@@ -34,24 +34,27 @@ function Canvas:add(...)
 end
 
 ---Append a "Recent commits" section; nothing when there are none.
----@param log_lines string[]|nil lines of `git log` in `M.LOG_FORMAT`
-function Canvas:add_commits(log_lines)
-  if not log_lines or #log_lines == 0 then
+---@param commits winter.Commit[]|nil
+function Canvas:add_commits(commits)
+  if not commits or #commits == 0 then
     return
   end
   self:add({ "" })
   self:add({ "Recent commits", "Title" })
-  for _, line in ipairs(log_lines) do
-    local hash, age, subject = line:match("^([^\t]*)\t([^\t]*)\t(.*)$")
-    if hash then
-      self:add({ hash, "Identifier" }, { " " .. subject }, { "  " .. age, "Comment" })
-    end
+  for _, commit in ipairs(commits) do
+    self:add({ commit.hash, "Identifier" }, { " " .. commit.subject }, { "  " .. commit.age, "Comment" })
   end
 end
 
-M.LOG_FORMAT = "--format=%h%x09%cr%x09%s"
+---Pad `text` with spaces to `width` display columns; wider text is left as it is.
+---@param text string
+---@param width integer
+---@return string
+function M.pad(text, width)
+  return text .. (" "):rep(width - vim.api.nvim_strwidth(text))
+end
 
----Split a rendered status cell into canvas segments.
+---Split a status cell into canvas segments.
 ---@param cell winter.StatusCell
 ---@return table[] segments
 function M.cell_segments(cell)
@@ -82,7 +85,7 @@ end
 ---Replace the contents of a snacks preview pane with a canvas.
 ---@param view snacks.picker.Preview
 ---@param canvas winter.Canvas
-function M.draw(view, canvas)
+function M.draw_preview(view, canvas)
   M.draw_buf(view.win.buf, canvas)
 end
 

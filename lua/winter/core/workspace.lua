@@ -1,28 +1,15 @@
----@mod winter.workspace Workspace root discovery
+---@mod winter.core.workspace Workspace root discovery
 ---@brief [[
---- Provides helpers used by winter.nvim:
----
----   `find_root(start_path)` — walks up from `start_path` looking for a
----   directory that contains a `.winter/` directory. Returns the path string on
----   success, nil on failure.
----
----   `find_root_from_context()` — resolves the workspace root from the current
----   Neovim context: tries the current buffer's directory first (so a file open
----   inside a worktree always wins), then falls back to `cwd`. Both features
----   (worktrees and diff) use this shared helper so root-discovery is consistent.
+--- A workspace root is the nearest ancestor with `.winter/config.toml`, as the CLI
+--- finds it. `find_root_from_context` asks from the current buffer's directory,
+--- then from cwd, so that every feature finds the same one.
 ---@brief ]]
 
 local M = {}
 
 ---Walk up from `start_path` to find the winter workspace root.
 ---
---- The workspace root is the first ancestor directory that contains a `.winter/`
---- directory. This matches the winter CLI's own root convention (it locates the
---- workspace by walking up for a `.winter/` directory), so the plugin recognises
---- every winter workspace — not just ones that vendor the CLI under `tools/`.
----
---- Returns nil when no such ancestor exists (i.e. cwd is not inside a
---- winter workspace).
+--- Returns nil outside a winter workspace.
 ---
 ---@param start_path string absolute path to start searching from (a file path or directory)
 ---@return string|nil root absolute path to the workspace root, or nil

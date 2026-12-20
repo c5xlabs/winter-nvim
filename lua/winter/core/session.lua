@@ -1,14 +1,12 @@
----@mod winter.session Session-aware directory switching
+---@mod winter.core.session Session-aware directory switching
 ---@brief [[
 --- Switches Neovim's working directory into a winter workspace location,
 --- preferring a saved Neovim session over a bare `:cd`.
 ---
---- The issue that motivated this asked: load a session for the target if one
---- exists, otherwise just `cd`. So by default winter.nvim NEVER creates session
---- files on its own — it only loads ones that already exist (whether created by
---- a previous opt-in switch, or by another session manager that uses the same
---- naming scheme). Set `create_sessions = true` to have winter save a session
---- on switch so future visits restore your layout.
+--- By default winter.nvim never creates session files: it only loads ones that
+--- already exist, whether from an earlier opt-in switch or from another session
+--- manager with the same naming scheme. Set `create_sessions = true` to save a
+--- session on switch, so that future visits restore the layout.
 ---
 --- Session files live under `session_dir` (default
 --- `vim.fn.stdpath("state") .. "/winter-nvim/sessions"`). Each target path maps
@@ -68,9 +66,6 @@ function M.switch_to(path, label, opts)
   local session_dir = opts.session_dir
   local cd_command = opts.cd_command or "cd"
   local abs = vim.fn.fnamemodify(path, ":p")
-
-  -- The dashboard can ask for a switch from inside its own float.
-  require("winter.tui").close()
 
   if (use_sessions or create_sessions) and session_dir then
     vim.fn.mkdir(session_dir, "p")

@@ -1,25 +1,17 @@
 ---@mod winter winter.nvim — Neovim integration for winter workspaces
 ---@brief [[
---- winter.nvim provides rich editor integration with winter workspaces.
---- Integrated features:
----   - Workspaces picker: find every winter workspace on the machine, with a
----     mini dashboard preview.
----   - Worktrees picker: snacks.nvim fuzzy-find over every env/repo worktree
----     and standalone repository; jump Neovim into it, restoring a session.
----   - Workspace status dashboard: persistent toggle-able panel with
----     env×repo git state, hjkl navigation, and quick-diffs via codediff.
----   - Cross-repo diff viewer: aggregated multi-repo feature diff via
----     codediff.nvim (branch/uncommitted/staged variants).
+--- The public API, and the composition root: the clients of the winter CLI and of
+--- git are built here, from the config, and handed to the features. A feature reaches
+--- the outside world only through what it is given.
 ---
---- Feature modules live under lua/winter/<feature>.lua. Adding a new feature
---- means adding lua/winter/<feature>.lua and a `M.<feature>(opts?)` entry
---- point here — one line each.
+---   Workspaces picker  every winter workspace on the machine, with a preview
+---   Worktrees picker   every worktree and standalone, with their git status
+---   Dashboard          the status of every checkout, and the services
+---   Diff               a feature's changes across repos, through codediff.nvim
+---   TUI                winter's own terminal dashboard, in a float
 ---
---- Requires:
----   - Neovim >= 0.10
----   - folke/snacks.nvim (required)
----   - winter CLI on PATH (https://github.com/paul-gross/winter)
----   - paul-gross/codediff.nvim (optional — diff features)
+--- Requires Neovim >= 0.10, folke/snacks.nvim and the winter CLI;
+--- paul-gross/codediff.nvim for diffs.
 ---@brief ]]
 
 local config_module = require("winter.config")
@@ -30,19 +22,16 @@ local M = {}
 ---@type Winter.Config
 M.config = vim.deepcopy(config_module.defaults)
 
----Set up winter.nvim with user options.
----
---- Options are deep-merged with the defaults; you only need to specify
---- the fields you want to override.
----
+---@class winter.InvocationOpts
+---@field winter_args? string[] global winter args for this use, over `config.winter_args`
+
+---Set up winter.nvim. Options are deep-merged over the defaults.
 ---@param opts? Winter.Config
 ---@usage [[
 --- require("winter").setup({
----   use_sessions = true,
----   cd_command = "cd",
----   picker = { layout = "ivy" },
----   keymaps = { open = "<leader>fw" },
----   -- Override global winter args (e.g. to run a dev CLI source tree):
+---   dashboard = { position = "tab" },
+---   diff = { mode = "uncommitted" },
+---   -- A winter source tree instead of the installed CLI:
 ---   winter_args = { "--winter=/home/me/ws/alpha/winter" },
 --- })
 ---@usage ]]
@@ -50,7 +39,6 @@ function M.setup(opts)
   opts = opts or {}
   config_module.validate(opts)
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(config_module.defaults), opts)
-
   if M.config.keymaps.open then
     vim.keymap.set("n", M.config.keymaps.open, function()
       M.worktrees()
@@ -58,114 +46,142 @@ function M.setup(opts)
   end
 end
 
----Open the winter worktrees picker.
----
---- Discovers the workspace root, fetches `winter [global_args] workspace
---- inspect worktrees --json`, and opens a snacks.nvim fuzzy picker. Selecting an item calls
---- `switch_to`.
----
----@param opts? winter.worktrees.OpenOpts per-invocation overrides (e.g. winter_args)
-function M.worktrees(opts)
-  require("winter.worktrees").open(M.config, opts)
-end
-
----Open the workspaces picker: every winter workspace under `workspaces.dirs`,
---- with a mini dashboard as preview. Selecting one calls `switch_to`.
-function M.workspaces()
-  require("winter.workspaces").open(M.config)
-end
-
----Open the cross-repo feature diff viewer for an environment via codediff.nvim.
----
---- Resolves worktree roots and git revisions from `winter workspace status --json`,
---- then opens codediff's multi-repo explorer in a new tab. See |winter.diff|.
----
----@param opts? { env?: string, repo?: string, mode?: string, winter_args?: string[], status?: table } env (default "alpha"); repo (optional single-repo scope); mode ("branch"|"uncommitted"|"staged")
-function M.diff(opts)
-  require("winter.diff").open(M.config, opts)
-end
-
----Toggle the persistent workspace status dashboard.
----
---- Opens the dashboard in a window when hidden; closes the window (buffer stays
---- alive in the background) when visible. Refreshes asynchronously via
---- `winter workspace status --json` on open and periodically thereafter.
----
-function M.dashboard(opts)
-  require("winter.dashboard").open(M.config, opts)
-end
-
----Toggle winter's own terminal dashboard in a floating window.
----@param opts? { winter_args?: string[] } per-invocation overrides
-function M.tui(opts)
-  require("winter.tui").open(M.config, opts)
-end
-
----Refresh the dashboard immediately if it is currently open.
----
---- Triggers an async `winter workspace status --json` fetch and re-renders the
---- dashboard buffer. If the dashboard is not open this is a no-op (the
---- module-level guard in dashboard.refresh handles it silently).
---- Fires `User WinterDashboardRefreshed` after the render completes.
-function M.dashboard_refresh()
-  require("winter.dashboard").refresh(M.config)
-end
-
----Return what the dashboard cursor is on, or nil before the first render.
----@return winter.Selection|nil
-function M.dashboard_selection()
-  return require("winter.dashboard").get_selection()
-end
-
----Open a diff for the current dashboard selection using codediff.nvim.
----
---- Resolves the env (and optionally the repo) from the dashboard's current
---- selection, then opens the diff in a new codediff tab.
----
----@param opts? { scope?: "repo"|"env", mode?: "branch"|"uncommitted"|"staged" } scope (default "repo"), mode (default "branch")
-function M.dashboard_diff(opts)
-  opts = opts or {}
-  local scope = opts.scope or "repo"
-  local mode = opts.mode or "branch"
-
-  local sel = M.dashboard_selection()
-  if not sel or not sel.env then
-    vim.notify("winter.nvim: no environment selected in the dashboard", vim.log.levels.WARN)
-    return
-  end
-
-  local diff_opts = {
-    env = sel.env,
-    mode = mode,
+---The clients for one use.
+---@param opts? winter.InvocationOpts
+---@return { cli: winter.Cli, git: winter.Git }
+function M.clients(opts)
+  return {
+    cli = require("winter.core.cli").new({
+      cmd = M.config.winter_cmd,
+      args = (opts and opts.winter_args) or M.config.winter_args,
+    }),
+    git = require("winter.core.git").new(),
   }
-  if scope == "repo" and sel.repo then
-    diff_opts.repo = sel.repo
-  end
-
-  require("winter.diff").open(M.config, diff_opts)
 end
 
----Switch Neovim into `path`, loading an existing session or creating a new one.
----
---- This function is exposed on the public API so it can be called from scripts
---- or other plugins without going through the picker.
----
----@param path string absolute path to the target worktree / repo
----@param label? string human-readable label for notifications (defaults to path)
-function M.switch_to(path, label)
-  label = label or path
-  local session = require("winter.session")
-  session.switch_to(path, label, {
+---Switch Neovim into `path`, loading its session when there is one.
+---@param path string absolute path of the worktree or checkout
+---@param label? string for the notification; defaults to the path
+---@param workspace_root? string the workspace `path` belongs to, which then stays the
+--- context of the current buffer
+function M.switch_to(path, label, workspace_root)
+  -- winter's own dashboard can ask for a switch from its float.
+  require("winter.tui").close()
+  require("winter.core.session").switch_to(path, label or path, {
     use_sessions = M.config.use_sessions,
     create_sessions = M.config.create_sessions,
     session_dir = M.config.session_dir,
     cd_command = M.config.cd_command,
   })
+  if workspace_root then
+    require("winter.core.workspace").pin(workspace_root)
+  end
 end
 
----@deprecated Use `worktrees()` instead.
----Open the winter workspace picker (deprecated alias for `worktrees()`).
----@param opts? winter.worktrees.OpenOpts
+---Open a snacks picker.
+---@param source string
+---@param opts table
+local function pick(source, opts)
+  require("snacks").picker[source](opts)
+end
+
+---What the dashboard is given.
+---@param opts? winter.InvocationOpts
+---@return winter.DashboardDeps
+function M.dashboard_deps(opts)
+  local clients = M.clients(opts)
+  return {
+    config = M.config,
+    cli = clients.cli,
+    git = clients.git,
+    find_root = require("winter.core.workspace").find_root_from_context,
+    switch_to = M.switch_to,
+    diff = function(diff_opts)
+      require("winter.diff").open({ config = M.config, cli = clients.cli }, diff_opts)
+    end,
+    diff_checkout = function(path, label, mode, base)
+      require("winter.diff").open_checkout(M.config, path, label, mode, base)
+    end,
+    pick = pick,
+    tui = function(on_quit)
+      require("winter.tui").open({ config = M.config, cli = clients.cli }, { on_quit = on_quit })
+    end,
+  }
+end
+
+---Open the worktrees picker: every worktree and standalone of this workspace.
+---@param opts? winter.InvocationOpts
+function M.worktrees(opts)
+  local clients = M.clients(opts)
+  require("winter.pickers.worktrees").open({
+    config = M.config,
+    cli = clients.cli,
+    git = clients.git,
+    find_root = require("winter.core.workspace").find_root_from_context,
+    switch_to = M.switch_to,
+  })
+end
+
+---Open the workspaces picker: every winter workspace under `workspaces.dirs`.
+function M.workspaces()
+  local clients = M.clients()
+  require("winter.pickers.workspaces").open({
+    config = M.config,
+    cli = clients.cli,
+    git = clients.git,
+    runner = require("winter.core.process").system,
+    switch_to = M.switch_to,
+  })
+end
+
+---Open the cross-repo diff of an environment.
+---@param opts? { env?: string, repo?: string, mode?: string, base?: string, winter_args?: string[] }
+function M.diff(opts)
+  require("winter.diff").open({ config = M.config, cli = M.clients(opts).cli }, opts)
+end
+
+---Toggle the dashboard.
+---@param opts? winter.InvocationOpts
+function M.dashboard(opts)
+  require("winter.dashboard").open(M.dashboard_deps(opts))
+end
+
+---Toggle winter's own terminal dashboard in a float.
+---@param opts? winter.InvocationOpts
+function M.tui(opts)
+  require("winter.tui").open({ config = M.config, cli = M.clients(opts).cli })
+end
+
+---Read the dashboard's status again, when it is open. Fires
+--- `User WinterDashboardRefreshed` once drawn.
+function M.dashboard_refresh()
+  require("winter.dashboard").refresh()
+end
+
+---What the dashboard has selected, or nil before its first render.
+---@return winter.Selection|nil
+function M.dashboard_selection()
+  return require("winter.dashboard").get_selection()
+end
+
+---Diff the dashboard's selection: its repo, or its whole environment.
+---@param opts? { scope?: "repo"|"env", mode?: "branch"|"uncommitted"|"staged" }
+function M.dashboard_diff(opts)
+  opts = opts or {}
+  local sel = M.dashboard_selection()
+  if not sel or not sel.env then
+    vim.notify("winter.nvim: no environment selected in the dashboard", vim.log.levels.WARN)
+    return
+  end
+  M.diff({
+    env = sel.env,
+    repo = (opts.scope or "repo") == "repo" and sel.repo or nil,
+    mode = opts.mode or "branch",
+  })
+end
+
+---@deprecated Use `worktrees()`.
+---@param opts? winter.InvocationOpts
 function M.open(opts)
   M.worktrees(opts)
 end

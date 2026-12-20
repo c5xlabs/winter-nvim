@@ -187,8 +187,28 @@ Default configuration: >lua
       -- Size of the float: fractions of the editor, or cells when above 1.
       size = { width = 0.9, height = 0.9 },
 
+      -- Title of the float.
+      title = "Winter Dashboard",          -- string
+
       -- Keys to change: an action name, a function, or false to unmap.
       keys = {},                           -- table
+
+      -- The same in the services pane.
+      service_keys = {},                   -- table
+
+      -- How often the status and the services are read, in milliseconds.
+      refresh = { status = 30000, services = 5000 },
+
+      -- Comfortable widths of the grid's columns, as far as the window allows.
+      columns = { repo = 42, other = 22 },
+
+      -- Width of the services pane, and the editor width from which it goes
+      -- beside the grid rather than below it.
+      services = { width = 50, beside_from = 120 },
+
+      -- How much darker the panes without the keyboard are, on a dark and on a
+      -- light background.
+      inactive_shade = { dark = 0.66, light = 0.92 },
     },
   })
 <
@@ -323,7 +343,9 @@ In the services pane, up and down select an environment or one service:
   `q` `<Esc>`          Close (while typing, `<Esc>` only ends insert mode)
 
 Set `dashboard.keys` to change them: each key takes an action name from
-winter.actions, a function `fun(sel, ctx)`, or `false` to unmap it.
+winter.dashboard.actions, a function `fun(sel, ctx)`, or `false` to unmap it.
+`dashboard.service_keys` does the same in the services pane, where `sel` is the
+selected `{ env, service? }`.
 
 For uncommitted or staged diff variants, use |:WinterDashboardDiff|.
 
@@ -357,7 +379,7 @@ Dashboard events:                                     *winter-dashboard-events*
 
   User WinterDashboardSelectionChanged
     Fired when the virtual selection moves to a new cell (not on every redraw).
-    data = { buf, selection = { kind, env, repo, row, col } }
+    data = { buf, selection = { kind, env, repo, label, path } }
 
 Dashboard scope note:                                 *winter-dashboard-scope*
   The dashboard reads; it does not fetch, pull, push or merge. Press `T` for
@@ -502,17 +524,22 @@ The health check reports:
 DEVELOPMENT                                                   *winter-development*
 
 Source layout: >
-  lua/winter/init.lua        -- public API: setup(), worktrees(), diff(), dashboard(), ...
+  lua/winter/init.lua        -- public API, and the composition root
   lua/winter/config.lua      -- default config + validation
-  lua/winter/cli.lua         -- CLI invocation seam (build_argv, run_async)
-  lua/winter/workspace.lua   -- find_root(), find_root_from_context()
-  lua/winter/worktrees.lua   -- worktrees picker feature module
+  lua/winter/core/           -- process, cli, git, workspace, session
+  lua/winter/status/         -- the status document; how a checkout's state reads
+  lua/winter/ui/             -- canvas, highlights, cursor, help, key isolation
+  lua/winter/dashboard/      -- the dashboard: controller, grid, navigation,
+                                search, services, layout, view, paint, keymaps,
+                                actions
+  lua/winter/pickers/        -- worktrees and workspaces pickers
   lua/winter/diff.lua        -- cross-repo diff viewer (codediff adapter)
-  lua/winter/dashboard.lua   -- workspace status dashboard feature module
-  lua/winter/session.lua     -- session_file() + switch_to() (pure helpers)
+  lua/winter/tui.lua         -- winter's own dashboard in a float
   lua/winter/health.lua      -- :checkhealth winter
   plugin/winter.lua          -- plugin file: guards, user commands
-  tests/                     -- test suite (mini.test)
+  tests/unit/                -- specs of the pure modules
+  tests/component/           -- the dashboard and commands, driven by keys
+  tests/support/             -- fixtures, fake clients, the dashboard driver
 <
 
 Linting and formatting: >

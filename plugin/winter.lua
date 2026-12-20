@@ -10,55 +10,51 @@ if vim.fn.has("nvim-0.10") == 0 then
   return
 end
 
--- Subcommand dispatch table. Adding a new feature is one line here.
--- Each handler receives a list of remaining args (after the subcommand word).
+---Arguments given to a command, as global winter args for that use.
+---@param args string[]
+---@return { winter_args: string[] }|nil
+local function invocation(args)
+  return #args > 0 and { winter_args = args } or nil
+end
+
+---Read the arguments of a diff: an environment, `--repo <name>`, then global winter args.
+---@param args string[]
+---@return { env?: string, repo?: string, winter_args?: string[] }
+local function diff_args(args)
+  local opts, rest, i = {}, {}, 1
+  while i <= #args do
+    if args[i] == "--repo" then
+      i = i + 1
+      opts.repo = args[i]
+    elseif not opts.env then
+      opts.env = args[i]
+    else
+      rest[#rest + 1] = args[i]
+    end
+    i = i + 1
+  end
+  opts.winter_args = #rest > 0 and rest or nil
+  return opts
+end
+
+-- The subcommands of :Winter. Each gets the arguments after its name.
 local subcommands = {
   worktrees = function(args)
-    local opts = (#args > 0) and { winter_args = args } or nil
-    require("winter").worktrees(opts)
+    require("winter").worktrees(invocation(args))
   end,
   diff = function(args)
-    -- Parse: first positional = env; --repo <name> for single-repo scope.
-    local env = nil
-    local repo = nil
-    local winter_args = {}
-    local i = 1
-    while i <= #args do
-      local a = args[i]
-      if a == "--repo" then
-        i = i + 1
-        repo = args[i]
-      elseif not env then
-        env = a
-      else
-        winter_args[#winter_args + 1] = a
-      end
-      i = i + 1
-    end
-    local opts = { env = env }
-    if repo then
-      opts.repo = repo
-    end
-    if #winter_args > 0 then
-      opts.winter_args = winter_args
-    end
-    require("winter").diff(opts)
+    require("winter").diff(diff_args(args))
   end,
   dashboard = function(args)
-    local winter_args = {}
-    for _, a in ipairs(args) do
-      winter_args[#winter_args + 1] = a
-    end
-    local opts = (#winter_args > 0) and { winter_args = winter_args } or nil
-    require("winter").dashboard(opts)
+    require("winter").dashboard(invocation(args))
   end,
   tui = function(args)
-    require("winter").tui((#args > 0) and { winter_args = args } or nil)
+    require("winter").tui(invocation(args))
   end,
-  workspaces = function(_args)
+  workspaces = function()
     require("winter").workspaces()
   end,
-  refresh = function(_args)
+  refresh = function()
     require("winter").dashboard_refresh()
   end,
 }
@@ -68,9 +64,7 @@ local subcommands = {
 -- global winter args for that invocation (overriding config.winter_args).
 -- Example: :WinterWorktrees --winter=/home/me/ws/alpha/winter
 vim.api.nvim_create_user_command("WinterWorktrees", function(cmd_opts)
-  local args = cmd_opts.fargs
-  local opts = (#args > 0) and { winter_args = args } or nil
-  require("winter").worktrees(opts)
+  require("winter").worktrees(invocation(cmd_opts.fargs))
 end, {
   nargs = "*",
   desc = "Open the winter worktrees picker (optional: pass global winter args)",
@@ -92,35 +86,9 @@ end, {
 -- Any remaining args after parsing are passed as global winter args for this
 -- invocation, overriding config.winter_args (e.g. to target a dev CLI build).
 vim.api.nvim_create_user_command("WinterDiff", function(cmd_opts)
-  -- Parse args: extract --repo <name> before treating remaining as env/winter_args.
-  local raw_args = cmd_opts.fargs
-  local env = nil
-  local repo = nil
-  local winter_args = {}
-  local i = 1
-  while i <= #raw_args do
-    local a = raw_args[i]
-    if a == "--repo" then
-      i = i + 1
-      repo = raw_args[i]
-    elseif not env then
-      env = a
-    else
-      winter_args[#winter_args + 1] = a
-    end
-    i = i + 1
-  end
-  env = env or "alpha"
-
-  -- bang forces uncommitted; otherwise nil lets M.open resolve cfg.diff.mode.
-  local mode = cmd_opts.bang and "uncommitted" or nil
-  local opts = { env = env, mode = mode }
-  if repo then
-    opts.repo = repo
-  end
-  if #winter_args > 0 then
-    opts.winter_args = winter_args
-  end
+  local opts = diff_args(cmd_opts.fargs)
+  -- The bang asks for uncommitted changes; otherwise config.diff.mode decides.
+  opts.mode = cmd_opts.bang and "uncommitted" or nil
   require("winter").diff(opts)
 end, {
   nargs = "*",
@@ -132,9 +100,7 @@ end, {
 -- Toggles the persistent workspace status dashboard. Any args are forwarded as
 -- global winter args for this invocation (e.g. to target a dev CLI build).
 vim.api.nvim_create_user_command("WinterDashboard", function(cmd_opts)
-  local args = cmd_opts.fargs
-  local opts = (#args > 0) and { winter_args = args } or nil
-  require("winter").dashboard(opts)
+  require("winter").dashboard(invocation(cmd_opts.fargs))
 end, {
   nargs = "*",
   desc = "Toggle the winter workspace status dashboard",
@@ -143,18 +109,9 @@ end, {
 -- :WinterRefresh
 -- Refreshes the dashboard if it is currently open. No-op (with a notification)
 -- when the dashboard is not open.
-vim.api.nvim_create_user_command("WinterRefresh", function(_cmd_opts)
-  -- Check whether the dashboard window is visible before delegating, so we
-  -- can surface a friendly notify rather than a silent no-op.
-  local bufnr = vim.fn.bufnr("winter://dashboard")
-  if bufnr == -1 or not vim.api.nvim_buf_is_valid(bufnr) then
-    vim.notify("winter.nvim: dashboard is not open", vim.log.levels.INFO)
-    return
-  end
-  local wins = vim.fn.win_findbuf(bufnr)
-  if not wins or #wins == 0 then
-    vim.notify("winter.nvim: dashboard is not open", vim.log.levels.INFO)
-    return
+vim.api.nvim_create_user_command("WinterRefresh", function()
+  if not require("winter.dashboard").is_open() then
+    return vim.notify("winter.nvim: dashboard is not open", vim.log.levels.INFO)
   end
   require("winter").dashboard_refresh()
 end, {
