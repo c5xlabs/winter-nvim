@@ -1,7 +1,9 @@
 ---@mod winter winter.nvim — Neovim integration for winter workspaces
 ---@brief [[
 --- winter.nvim provides rich editor integration with winter workspaces.
---- Three integrated features:
+--- Integrated features:
+---   - Workspaces picker: find every winter workspace on the machine, with a
+---     mini dashboard preview.
 ---   - Worktrees picker: snacks.nvim fuzzy-find over every env/repo worktree
 ---     and standalone repository; jump Neovim into it, restoring a session.
 ---   - Workspace status dashboard: persistent toggle-able panel with
@@ -58,8 +60,8 @@ end
 
 ---Open the winter worktrees picker.
 ---
---- Discovers the workspace root, fetches `winter [global_args] ws worktrees
---- --json`, and opens a snacks.nvim fuzzy picker. Selecting an item calls
+--- Discovers the workspace root, fetches `winter [global_args] workspace
+--- inspect worktrees --json`, and opens a snacks.nvim fuzzy picker. Selecting an item calls
 --- `switch_to`.
 ---
 ---@param opts? winter.worktrees.OpenOpts per-invocation overrides (e.g. winter_args)
@@ -67,9 +69,15 @@ function M.worktrees(opts)
   require("winter.worktrees").open(M.config, opts)
 end
 
+---Open the workspaces picker: every winter workspace under `workspaces.dirs`,
+--- with a mini dashboard as preview. Selecting one calls `switch_to`.
+function M.workspaces()
+  require("winter.workspaces").open(M.config)
+end
+
 ---Open the cross-repo feature diff viewer for an environment via codediff.nvim.
 ---
---- Resolves worktree roots and git revisions from `winter ws status --json`,
+--- Resolves worktree roots and git revisions from `winter workspace status --json`,
 --- then opens codediff's multi-repo explorer in a new tab. See |winter.diff|.
 ---
 ---@param opts? { env?: string, repo?: string, mode?: string, winter_args?: string[], status?: table } env (default "alpha"); repo (optional single-repo scope); mode ("branch"|"uncommitted"|"staged")
@@ -81,16 +89,21 @@ end
 ---
 --- Opens the dashboard in a window when hidden; closes the window (buffer stays
 --- alive in the background) when visible. Refreshes asynchronously via
---- `winter ws status --json` on open and periodically thereafter.
+--- `winter workspace status --json` on open and periodically thereafter.
 ---
----@param opts? { winter_args?: string[] } per-invocation overrides
 function M.dashboard(opts)
   require("winter.dashboard").open(M.config, opts)
 end
 
+---Toggle winter's own terminal dashboard in a floating window.
+---@param opts? { winter_args?: string[] } per-invocation overrides
+function M.tui(opts)
+  require("winter.tui").open(M.config, opts)
+end
+
 ---Refresh the dashboard immediately if it is currently open.
 ---
---- Triggers an async `winter ws status --json` fetch and re-renders the
+--- Triggers an async `winter workspace status --json` fetch and re-renders the
 --- dashboard buffer. If the dashboard is not open this is a no-op (the
 --- module-level guard in dashboard.refresh handles it silently).
 --- Fires `User WinterDashboardRefreshed` after the render completes.
@@ -98,13 +111,8 @@ function M.dashboard_refresh()
   require("winter.dashboard").refresh(M.config)
 end
 
----Return the current dashboard selection, or nil if the dashboard has not been
---- rendered or has no navigable cells.
----
---- The returned table contains the same fields as `dashboard.get_selection`:
---- `kind`, `env`, `repo`, `row`, `col` (row/col are 1-based grid indices).
----
----@return { kind: string, env: string|nil, repo: string|nil, row: integer, col: integer }|nil
+---Return what the dashboard cursor is on, or nil before the first render.
+---@return winter.Selection|nil
 function M.dashboard_selection()
   return require("winter.dashboard").get_selection()
 end
@@ -121,8 +129,8 @@ function M.dashboard_diff(opts)
   local mode = opts.mode or "branch"
 
   local sel = M.dashboard_selection()
-  if not sel then
-    vim.notify("winter.nvim: no dashboard selection", vim.log.levels.WARN)
+  if not sel or not sel.env then
+    vim.notify("winter.nvim: no environment selected in the dashboard", vim.log.levels.WARN)
     return
   end
 

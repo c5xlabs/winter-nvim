@@ -7,46 +7,46 @@
 ---
 --- Entry point: `M.open(cfg, opts?)`.
 ---
---- Inside the picker, press `<c-s>` to toggle git-status annotations.
---- When annotations are ON, each row shows:
----   +N (green)    — N commits ahead of upstream
----   -N (yellow)   — N commits behind upstream
----   [+N] (red)    — N uncommitted changes (dirty)
----   = (dim)       — clean, zero ahead/behind
---- This costs an extra `winter ws worktrees --json --status` call (~1s), but
---- it runs asynchronously via a native snacks finder so the picker stays
---- interactive (with a loading indicator) while the status fetch is in flight.
+--- The list comes from a fast CLI call and shows at once. Git status is fetched
+--- alongside it and fills in when ready, drawn with the dashboard's own cells:
+---   +N (green)      — N commits ahead of main
+---   -N (yellow)     — N commits behind main
+---   N files (red)   — N uncommitted changes
+---   [+A,-B] (cyan)  — ahead/behind the tracked feature branch
+---   [+] (orange)    — local commits with no remote branch yet
+---   · (dim)         — clean
+--- `<c-s>` hides or shows the status column. The preview shows the branch,
+--- changed files and recent commits of the highlighted checkout.
 ---@brief ]]
 
 local M = {}
+
+local TITLE = "Winter Worktrees"
+-- The label the CLI gives the workspace repo itself.
+local WORKSPACE_LABEL = "<workspace>"
 
 ---@class winter.worktrees.OpenOpts
 ---@field winter_args? string[] Override the configured global winter_args for this invocation only.
 
 ---@class winter.WorktreeItem
----@field kind string "worktree" or "standalone"
+---@field kind string "worktree", "standalone" or "workspace"
 ---@field env string|nil env name (e.g. "alpha"), nil for standalones
 ---@field repo string|nil repo name (e.g. "winter"), nil for standalones
 ---@field name string|nil standalone name, nil for worktrees
 ---@field label string display label used for fuzzy matching (e.g. "alpha/winter")
 ---@field path string absolute path to the worktree / standalone checkout
----@field ahead integer|nil commits ahead of upstream (nil when status not loaded)
----@field behind integer|nil commits behind upstream (nil when status not loaded)
----@field dirty integer|nil count of dirty files (nil when status not loaded)
 
----Build the subcommand args for `winter ws worktrees --json [--status]`.
----
----@param show_status boolean whether to include --status flag
+---Build the subcommand args that list the worktrees.
+---@param global_args? string[] global args the subcommand will follow
 ---@return string[] subcommand_args
-function M.build_subcommand(show_status)
-  local args = { "ws", "worktrees", "--json" }
-  if show_status then
-    args[#args + 1] = "--status"
+function M.build_subcommand(global_args)
+  if require("winter.cli").runs_python(global_args) then
+    return { "ws", "worktrees", "--json" }
   end
-  return args
+  return { "workspace", "inspect", "worktrees", "--json" }
 end
 
----Parse the JSON stdout of `winter ws worktrees --json [--status]` into a
+---Parse the JSON stdout of the worktrees command into a
 ---WorktreeItem list.
 ---
 --- Pure and synchronously testable: no CLI, no UI, no side effects. The async
@@ -81,11 +81,6 @@ function M.parse_items(stdout)
         name = entry.name,
         label = entry.label,
         path = entry.path,
-        -- Status fields: present only when fetched with --status.
-        -- vim.json.decode maps JSON null → vim.NIL, so normalise to nil.
-        ahead = (type(entry.ahead) == "number") and entry.ahead or nil,
-        behind = (type(entry.behind) == "number") and entry.behind or nil,
-        dirty = (type(entry.dirty) == "number") and entry.dirty or nil,
       }
       items[#items + 1] = item
     end
@@ -108,12 +103,11 @@ end
 ---@param root string workspace root
 ---@param cfg Winter.Config plugin configuration
 ---@param effective_global_args string[] global args (possibly overridden per-invocation)
----@param show_status boolean whether to request status fields
 ---@param on_done fun(items: winter.WorktreeItem[]|nil, err: string|nil)
 ---@param runner? fun(argv: string[], cwd: string, on_exit: fun(result: {code: integer, stdout: string, stderr: string}))
-function M.fetch_async(root, cfg, effective_global_args, show_status, on_done, runner)
+function M.fetch_async(root, cfg, effective_global_args, on_done, runner)
   local cli = require("winter.cli")
-  local subcommand_args = M.build_subcommand(show_status)
+  local subcommand_args = M.build_subcommand(effective_global_args)
 
   cli.run_async(root, cfg, effective_global_args, subcommand_args, function(result, err)
     if not result then
@@ -125,15 +119,143 @@ function M.fetch_async(root, cfg, effective_global_args, show_status, on_done, r
   end, runner)
 end
 
+---@class winter.StatusCell
+---@field text string
+---@field spans table[] list of { col_start, col_end, hl_group }, byte offsets into `text`
+
+---Render the status cell of every checkout in a decoded status document, keyed
+---by picker label.
+---@param status table decoded `status --json` document
+---@return table<string, winter.StatusCell>
+function M.build_status_cells(status)
+  local dashboard = require("winter.dashboard")
+  local cells = {}
+  for _, env in ipairs(status.environments or {}) do
+    for _, wt in ipairs(env.worktrees or {}) do
+      local text, spans = dashboard.render_worktree_cell(wt)
+      cells[env.name .. "/" .. wt.repo] = { text = text, spans = spans }
+    end
+  end
+  for _, checkout in ipairs(status.standalones or {}) do
+    local text, spans = dashboard.render_checkout_cell(checkout)
+    cells[checkout.repo] = { text = text, spans = spans }
+  end
+  return cells
+end
+
+---Render the status cell of the workspace repo itself, which the status
+---document does not cover, from `git status --porcelain=v2 --branch` lines.
+---@param lines string[]
+---@return winter.StatusCell
+function M.build_workspace_cell(lines)
+  local checkout = { ahead_origin = 0, behind_origin = 0, dirty = 0 }
+  for _, line in ipairs(lines) do
+    local ahead, behind = line:match("^# branch%.ab %+(%d+) %-(%d+)")
+    if ahead then
+      checkout.ahead_origin, checkout.behind_origin = tonumber(ahead), tonumber(behind)
+    elseif line:sub(1, 1) ~= "#" then
+      checkout.dirty = checkout.dirty + 1
+    end
+  end
+  local text, spans = require("winter.dashboard").render_checkout_cell(checkout)
+  return { text = text, spans = spans }
+end
+
+local CHANGE_HL = { ["?"] = "Comment", A = "Added", D = "Removed", U = "DiagnosticError" }
+
+---Highlight group of a two-letter git status code.
+---@param code string
+---@return string
+local function change_hl(code)
+  local kind = code:find("U") and "U" or vim.trim(code):sub(1, 1)
+  return CHANGE_HL[kind] or "Changed"
+end
+
+---Lay out the preview of one checkout.
+---@param path string checkout path
+---@param status_lines string[]|nil `git status --short --branch` lines, nil when git failed
+---@param log_lines string[]|nil tab-separated hash, age and subject per commit, nil when git failed
+---@return winter.Canvas
+function M.build_preview(path, status_lines, log_lines)
+  local canvas = require("winter.preview").canvas()
+  canvas:add({ vim.fn.fnamemodify(path, ":~"), "Directory" })
+  if not status_lines then
+    canvas:add({ "" })
+    canvas:add({ "git status failed here", "DiagnosticError" })
+    return canvas
+  end
+
+  local changes = {}
+  for _, line in ipairs(status_lines) do
+    if vim.startswith(line, "## ") then
+      canvas:add({ line:sub(4), "Title" })
+    else
+      changes[#changes + 1] = line
+    end
+  end
+
+  canvas:add({ "" })
+  if #changes == 0 then
+    canvas:add({ "No uncommitted changes", "Comment" })
+  else
+    canvas:add({ ("Uncommitted changes (%d)"):format(#changes), "Title" })
+    for _, line in ipairs(changes) do
+      local code = line:sub(1, 2)
+      canvas:add({ code, change_hl(code) }, { line:sub(3) })
+    end
+  end
+
+  canvas:add_commits(log_lines)
+  return canvas
+end
+
+---Read a checkout with git and lay out its preview. `on_done` runs on the main loop.
+---@param path string
+---@param on_done fun(canvas: winter.Canvas)
+function M.load_preview(path, on_done)
+  local cli = require("winter.cli")
+  local status_lines, log_lines
+  local pending = 2
+  local function finish()
+    pending = pending - 1
+    if pending == 0 then
+      vim.schedule(function()
+        on_done(M.build_preview(path, status_lines, log_lines))
+      end)
+    end
+  end
+  cli.run_git_async(path, { "status", "--short", "--branch" }, function(lines)
+    status_lines = lines
+    finish()
+  end)
+  cli.run_git_async(path, { "log", "-n", "30", require("winter.preview").LOG_FORMAT }, function(lines)
+    log_lines = lines
+    finish()
+  end)
+end
+
+---snacks previewer: branch, uncommitted changes and recent commits.
+---@param ctx snacks.picker.preview.ctx
+local function preview(ctx)
+  local item, view = ctx.item, ctx.preview
+  view:reset()
+  view:minimal()
+  view:set_title(item.winter_label)
+  M.load_preview(item.winter_path, function(canvas)
+    -- The cursor may have moved on, or the picker closed, while git ran.
+    if not ctx.picker.closed and view.item == item and view.win:buf_valid() then
+      require("winter.preview").draw(view, canvas)
+    end
+  end)
+end
+
 ---Open the winter worktrees picker.
 ---
---- 1. Discovers the workspace root by walking up from the current buffer's
----    directory (falls back to cwd) looking for `.winter/config.toml` and
----    `tools/winter-cli/`. Notifies and returns if no root is found.
+--- 1. Discovers the workspace root from the current buffer, then cwd. Notifies
+---    and returns if there is none.
 --- 2. Checks that the configured winter CLI and snacks.nvim are available.
---- 3. Runs `winter [global_args] ws worktrees --json` and parses the output.
+--- 3. Lists the worktrees and fetches their git status, both asynchronously.
 --- 4. Opens a snacks.nvim fuzzy picker; selecting an item calls switch_to.
----    Press `<c-s>` inside the picker to toggle git-status annotations.
 ---
 ---@param cfg Winter.Config plugin configuration
 ---@param opts? winter.worktrees.OpenOpts per-invocation overrides
@@ -172,18 +294,12 @@ function M.open(cfg, opts)
 
   local effective_global_args = opts.winter_args or cfg.winter_args or {}
 
-  -- -------------------------------------------------------------------------
-  -- Status-mode toggle state (per-picker)
-  -- -------------------------------------------------------------------------
-  -- show_status tracks whether the picker is currently showing git-status
-  -- annotations. It starts false (fast path). The <c-s> action flips it and
-  -- re-runs the finder; the finder reads show_status at run time, so the same
-  -- finder serves both modes.
-  local show_status = false
+  require("winter.dashboard").setup_highlights()
 
-  -- -------------------------------------------------------------------------
-  -- Helper: build a single snacks picker item from a WorktreeItem
-  -- -------------------------------------------------------------------------
+  local show_status = true
+  ---@type table<string, winter.StatusCell>
+  local status_cells = {}
+
   ---@param entry winter.WorktreeItem
   ---@return snacks.picker.finder.Item
   local function make_picker_item(entry)
@@ -193,9 +309,6 @@ function M.open(cfg, opts)
       winter_label = entry.label,
       winter_path = entry.path,
       winter_kind = entry.kind,
-      winter_ahead = entry.ahead,
-      winter_behind = entry.behind,
-      winter_dirty = entry.dirty,
     }
   end
 
@@ -218,69 +331,18 @@ function M.open(cfg, opts)
     return tw < width and (text .. (" "):rep(width - tw)) or text
   end
 
-  -- Build the colored git-status segments for one item. Returns {} when status
-  -- has not been loaded (the fast, no-`--status` mode).
-  --
-  -- Highlight groups: ahead "+N" → DiagnosticOk (green), behind "-N" →
-  -- DiagnosticWarn (yellow), dirty "[+N]" → DiagnosticError (red), clean "=" →
-  -- SnacksPickerDimmed. Diagnostic* are standard since Neovim 0.9 so they are
-  -- unconditionally safe (SnacksPickerGit* would be more semantic but may be
-  -- absent in some snacks versions).
-  ---@param ahead integer|nil
-  ---@param behind integer|nil
-  ---@param dirty integer|nil
-  ---@return snacks.picker.Highlight[] segments
-  local function status_segments(ahead, behind, dirty)
-    if ahead == nil and behind == nil and dirty == nil then
-      return {}
-    end
-    local parts = {} ---@type snacks.picker.Highlight[]
-    if (ahead and ahead > 0) or (behind and behind > 0) or (dirty and dirty > 0) then
-      if ahead and ahead > 0 then
-        parts[#parts + 1] = { ("+%d"):format(ahead), "DiagnosticOk" }
-      end
-      if behind and behind > 0 then
-        parts[#parts + 1] = { ("-%d"):format(behind), "DiagnosticWarn" }
-      end
-      if dirty and dirty > 0 then
-        parts[#parts + 1] = { ("[+%d]"):format(dirty), "DiagnosticError" }
-      end
-    else
-      parts[#parts + 1] = { "=", "SnacksPickerDimmed" }
-    end
-    -- Join parts with single spaces.
-    local segments = {} ---@type snacks.picker.Highlight[]
-    for i, part in ipairs(parts) do
-      if i > 1 then
-        segments[#segments + 1] = { " " }
-      end
-      segments[#segments + 1] = part
-    end
-    return segments
-  end
-
   ---@param item snacks.picker.Item
   ---@param _picker snacks.Picker
   ---@return snacks.picker.Highlight[]
   local function format_item(item, _picker)
-    ---@type snacks.picker.Highlight[]
-    local ret = {}
-
-    local segments = status_segments(item.winter_ahead, item.winter_behind, item.winter_dirty)
-
-    -- Column 1: label. Pad to the widest label only when a status column
-    -- follows, so the status indicators align; otherwise show the bare label.
     local label = item.winter_label or item.text or ""
-    ret[#ret + 1] = { #segments > 0 and pad_right(label, max_label_width) or label, "SnacksPickerFile" }
-
-    -- Column 2: git-status indicators (only present once status is loaded).
-    if #segments > 0 then
-      ret[#ret + 1] = { "  " }
-      for _, seg in ipairs(segments) do
-        ret[#ret + 1] = seg
-      end
+    local cell = show_status and status_cells[label]
+    if not cell then
+      return { { label, "SnacksPickerFile" } }
     end
-
+    ---@type snacks.picker.Highlight[]
+    local ret = { { pad_right(label, max_label_width), "SnacksPickerFile" }, { "  " } }
+    vim.list_extend(ret, require("winter.preview").cell_segments(cell))
     return ret
   end
 
@@ -297,49 +359,17 @@ function M.open(cfg, opts)
   --
   -- The finder runs inside a snacks coroutine (`ctx.async`). We launch the CLI
   -- via the callback-based `fetch_async`, then suspend the coroutine until the
-  -- CLI's `on_exit` resumes it. Delegating to snacks gives us three behaviours
-  -- for free, rather than reimplementing them:
-  --   * cancellation when the picker closes (snacks aborts the coroutine at the
-  --     suspend point, so nothing below runs — no operations on a closed picker);
-  --   * stale-result suppression on re-run: the <c-s> toggle calls
-  --     `picker:find()`, which aborts any in-flight finder before starting a new
-  --     one, so a rapid double <c-s> cannot render an out-of-date result.
-  --
-  -- For loading feedback, snacks renders a spinner + count in the input line
-  -- while the finder is active. We additionally surface a "— loading…" suffix in
-  -- the picker title (see set_title), since the `--status` re-fetch does ~1s of
-  -- git work and the input-line spinner alone is easy to miss.
-
-  -- Set the picker's displayed title. snacks renders `picker.title` (captured
-  -- once at construction), NOT `picker.opts.title`, so we mutate that field and
-  -- call update_titles(). Touches windows, so callers schedule onto the main loop.
-  ---@param picker snacks.Picker
-  ---@param status boolean whether status-mode is active
-  ---@param loading boolean whether a CLI fetch is in flight
-  local function set_title(picker, status, loading)
-    if picker.closed then
-      return
-    end
-    local base = status and "Winter Worktrees (status)" or "Winter Worktrees"
-    picker.title = loading and (base .. " — loading…") or base
-    picker:update_titles()
-  end
+  -- CLI's `on_exit` resumes it. Delegating to snacks gives us cancellation
+  -- for free: when the picker closes it aborts the coroutine at the suspend
+  -- point, so nothing below runs on a closed picker.
 
   ---@param _finder_opts snacks.picker.Config
   ---@param ctx snacks.picker.finder.ctx
   local function finder(_finder_opts, ctx)
-    -- Read the toggle state at run time so the same finder serves both modes.
-    local current_status = show_status
     ---@param cb async fun(item: snacks.picker.finder.Item)
     return function(cb)
-      -- Announce the in-flight fetch in the title. snacks defers all window
-      -- rendering off the finder coroutine, so schedule onto the main loop.
-      vim.schedule(function()
-        set_title(ctx.picker, current_status, true)
-      end)
-
       local fetched, fetch_err
-      M.fetch_async(root, cfg, effective_global_args, current_status, function(items, err)
+      M.fetch_async(root, cfg, effective_global_args, function(items, err)
         fetched, fetch_err = items, err
         -- on_exit fires in a libuv fast-event context; hop to the main loop
         -- before resuming the snacks coroutine.
@@ -347,16 +377,8 @@ function M.open(cfg, opts)
           ctx.async:resume()
         end)
       end)
-      -- Suspend until the CLI callback resumes us. If the picker closes or
-      -- re-runs the finder while the fetch is in flight, snacks aborts this
-      -- coroutine here and the code below never executes (so the title is left
-      -- for the new finder / close path to manage).
+      -- Suspend until the CLI callback resumes us.
       ctx.async:suspend()
-
-      -- Fetch complete: clear the loading suffix from the title.
-      vim.schedule(function()
-        set_title(ctx.picker, current_status, false)
-      end)
 
       if fetch_err then
         vim.schedule(function()
@@ -390,11 +412,10 @@ function M.open(cfg, opts)
   end
 
   local picker_opts = {
-    title = "Winter Worktrees",
+    title = TITLE .. " — loading status…",
     finder = finder,
     format = format_item,
-    -- Disable the built-in preview — we have no file to preview.
-    preview = "none",
+    preview = preview,
     -- Show the picker window immediately rather than waiting for results.
     -- snacks defaults `show_delay` to 5000ms: while a finder is running with no
     -- results yet, it withholds the window for up to that long — which, with our
@@ -415,21 +436,17 @@ function M.open(cfg, opts)
         end)
       end
     end,
-    -- <c-s>: toggle git-status annotations. Bound in both insert (i) and normal
-    -- (n) modes so it works from the picker input field and the list pane.
+    -- <c-s>: hide or show the status column, from the input or the list.
     actions = {
       winter_toggle_status = function(picker)
         show_status = not show_status
-        -- Re-run the finder with the new mode. The finder reads show_status,
-        -- drives the title (loading suffix + mode), and snacks aborts any
-        -- in-flight fetch first so a rapid double <c-s> can't render a stale result.
-        picker:find()
+        picker.list:update({ force = true })
       end,
     },
     win = {
       input = {
         keys = {
-          ["<c-s>"] = { "winter_toggle_status", mode = { "i", "n" }, desc = "Toggle git-status annotations" },
+          ["<c-s>"] = { "winter_toggle_status", mode = { "i", "n" }, desc = "Toggle git status" },
         },
       },
     },
@@ -441,7 +458,50 @@ function M.open(cfg, opts)
   end
 
   -- Use Snacks.picker.pick() — the canonical entry point for custom pickers.
-  Snacks.picker.pick(picker_opts)
+  local picker = Snacks.picker.pick(picker_opts)
+  if not picker then
+    return
+  end
+
+  -- -------------------------------------------------------------------------
+  -- Git status, filled in behind the list
+  -- -------------------------------------------------------------------------
+  local pending = 2
+  ---@param cells table<string, winter.StatusCell>|nil
+  ---@param err string|nil
+  local function deliver(cells, err)
+    pending = pending - 1
+    if picker.closed then
+      return
+    end
+    if err then
+      vim.notify(("winter.nvim: git status unavailable: %s"):format(err), vim.log.levels.WARN)
+    end
+    for label, cell in pairs(cells or {}) do
+      status_cells[label] = cell
+    end
+    if pending == 0 then
+      picker.title = TITLE
+      picker:update_titles()
+    end
+    picker.list:update({ force = true })
+  end
+
+  local cli = require("winter.cli")
+  cli.run_status_async(root, cfg, effective_global_args, function(result, err)
+    vim.schedule(function()
+      local status
+      if result then
+        status, err = require("winter.dashboard").parse_status(result.stdout)
+      end
+      deliver(status and M.build_status_cells(status), err)
+    end)
+  end)
+  cli.run_git_async(root, { "status", "--porcelain=v2", "--branch" }, function(lines)
+    vim.schedule(function()
+      deliver(lines and { [WORKSPACE_LABEL] = M.build_workspace_cell(lines) })
+    end)
+  end)
 end
 
 return M

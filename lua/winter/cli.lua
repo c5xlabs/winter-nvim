@@ -19,6 +19,26 @@
 
 local M = {}
 
+---Whether the global args select a Python CLI source tree (`--winter=PATH`).
+--- Such a tree only knows the `ws …` spelling of the commands used here.
+---@param global_args? string[]
+---@return boolean
+function M.runs_python(global_args)
+  for _, arg in ipairs(global_args or {}) do
+    if vim.startswith(arg, "--winter=") then
+      return true
+    end
+  end
+  return false
+end
+
+---Build the subcommand args that report git status.
+---@param global_args? string[] global args the subcommand will follow
+---@return string[] subcommand_args
+function M.build_status_subcommand(global_args)
+  return { M.runs_python(global_args) and "ws" or "workspace", "status", "--json" }
+end
+
 ---Build an argv list from the configured executable, global args, and
 ---subcommand args. Ordering is enforced:
 ---  { winter_cmd, <global_args...>, <subcommand_args...> }
@@ -81,10 +101,10 @@ function M.run_async(root, cfg, global_args, subcommand_args, on_done, runner)
   end
 end
 
----Run `winter ws status --json` asynchronously, tolerating the semantic non-zero
----exit code that `winter ws status` uses to signal dirty/ahead/behind state.
+---Run `winter workspace status --json` asynchronously, tolerating the semantic non-zero
+---exit code that `winter workspace status` uses to signal dirty/ahead/behind state.
 ---
---- `winter ws status` exits with code 1 (not 0) when any repo is dirty or
+--- `winter workspace status` exits with code 1 (not 0) when any repo is dirty or
 --- ahead/behind. This is a semantic exit code — the JSON payload is still valid.
 --- This helper normalises that: when the process exits non-zero but stdout is
 --- non-empty, the result is treated as success (code=0). True failures produce
@@ -104,15 +124,16 @@ end
 ---@param on_done fun(result: {code: integer, stdout: string, stderr: string}|nil, err: string|nil)
 ---@param runner? fun(argv: string[], cwd: string, on_exit: fun(result: {code: integer, stdout: string, stderr: string}))
 function M.run_status_async(root, cfg, global_args, on_done, runner)
+  local subcommand_args = M.build_status_subcommand(global_args)
   -- When a test runner is injected, use it directly (tests supply pre-normalised
   -- results and expect the raw on_done semantics from run_async).
   if runner then
-    M.run_async(root, cfg, global_args, { "ws", "status", "--json" }, on_done, runner)
+    M.run_async(root, cfg, global_args, subcommand_args, on_done, runner)
     return
   end
 
   -- Real invocation: wrap vim.system to normalise the semantic non-zero exit.
-  local argv = M.build_argv(cfg.winter_cmd, global_args, { "ws", "status", "--json" })
+  local argv = M.build_argv(cfg.winter_cmd, global_args, subcommand_args)
   vim.system(argv, { cwd = root, text = true }, function(result)
     if result.code ~= 0 and vim.trim(result.stdout or "") ~= "" then
       -- Semantic non-zero: dirty/ahead/behind workspace. JSON is still valid.
@@ -129,6 +150,35 @@ function M.run_status_async(root, cfg, global_args, on_done, runner)
       end
       on_exit(result)
     end
+  end)
+end
+
+---Run a command asynchronously and deliver its stdout lines and exit code.
+--- `on_done` runs in the libuv context; a command that cannot start delivers no
+--- lines and code -1.
+---@param argv string[]
+---@param on_done fun(lines: string[], code: integer)
+function M.run_lines_async(argv, on_done)
+  local ok = pcall(vim.system, argv, { text = true }, function(result)
+    on_done(vim.split(result.stdout or "", "\n", { trimempty = true }), result.code)
+  end)
+  if not ok then
+    on_done({}, -1)
+  end
+end
+
+---Run a read-only git command in `path` asynchronously.
+---
+--- Optional locks are disabled so a background read never contends with a git
+--- command the user is running.
+---
+---@param path string checkout to run in
+---@param args string[] git arguments
+---@param on_done fun(lines: string[]|nil) gets the stdout lines, or nil on failure
+function M.run_git_async(path, args, on_done)
+  local argv = vim.list_extend({ "git", "--no-optional-locks", "-C", path }, args)
+  M.run_lines_async(argv, function(lines, code)
+    on_done(code == 0 and lines or nil)
   end)
 end
 

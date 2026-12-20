@@ -7,7 +7,7 @@
 --- syntax highlighting, and stage/unstage support.
 ---
 --- This module is a thin adapter: it resolves the set of worktree roots and git
---- revisions for an env from `winter ws status --json`, then delegates to
+--- revisions for an env from `winter workspace status --json`, then delegates to
 --- codediff. No diff text is piped through this module.
 ---
 ---   :WinterDiff[!] [env] [--repo <name>]   open diff (! = uncommitted)
@@ -218,14 +218,14 @@ end
 
 ---Open the cross-repo diff for a feature environment.
 ---
---- Fetches `winter [global_args] ws status --json` to resolve worktree roots
+--- Fetches `winter [global_args] workspace status --json` to resolve worktree roots
 --- and main_branch values, then dispatches to codediff in a new tab.
 ---
 --- Accepts an optional pre-parsed `status` table (e.g. passed from the
 --- dashboard after its own fetch) to avoid a redundant CLI round-trip.
 ---
 ---@param cfg Winter.Config plugin configuration
----@param opts? { env?: string, repo?: string, mode?: string, base?: string, winter_args?: string[], status?: table } env (default "alpha"); repo (optional single-repo scope); mode ("branch"|"uncommitted"|"staged", default cfg.diff.mode); base git revision used as the diff base in branch mode (default "origin/<main_branch>" per repo); winter_args overrides cfg.winter_args; status pre-parsed status table (skips CLI refetch)
+---@param opts? { env?: string, repo?: string, mode?: string, base?: string, winter_args?: string[], status?: table } env (default "alpha"); repo (optional single-repo scope); mode ("branch"|"uncommitted"|"staged", default cfg.diff.mode); base git revision used as the diff base in branch mode (default "origin/<main_branch>" per repo); winter_args overrides cfg.winter_args; status pre-parsed status table (skips CLI refetch); root workspace root (default: from context)
 ---@param runner? fun(argv: string[], cwd: string, on_exit: fun(result: table)) injectable CLI runner for unit tests
 function M.open(cfg, opts, runner)
   opts = opts or {}
@@ -244,7 +244,7 @@ function M.open(cfg, opts, runner)
     return
   end
 
-  local root = workspace.find_root_from_context()
+  local root = opts.root or workspace.find_root_from_context()
   if not root then
     vim.notify("winter.diff: not inside a winter workspace", vim.log.levels.ERROR)
     return
@@ -288,6 +288,33 @@ function M.open(cfg, opts, runner)
       dispatch(codediff, status, env, repo, mode, root, diff_layout, base)
     end)
   end, runner)
+end
+
+---Open the diff of one checkout outside the environments.
+---@param cfg Winter.Config
+---@param path string
+---@param label string
+---@param mode string "branch"|"uncommitted"|"staged"
+---@param base string base revision for branch mode
+function M.open_checkout(cfg, path, label, mode, base)
+  local codediff = load_codediff()
+  if not codediff then
+    return
+  end
+  local codediff_opts = { layout = cfg.diff.layout }
+  local ok, err
+  if mode == "branch" then
+    ok, err = pcall(
+      codediff.diff_repos,
+      { { root = path, base = base, target = "HEAD", label = label } },
+      codediff_opts
+    )
+  else
+    ok, err = pcall(codediff.diff_repos_uncommitted, { { root = path, label = label } }, codediff_opts)
+  end
+  if not ok then
+    vim.notify(("winter.diff: codediff failed: %s"):format(tostring(err)), vim.log.levels.ERROR)
+  end
 end
 
 return M

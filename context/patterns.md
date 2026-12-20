@@ -47,15 +47,16 @@ The root is the first ancestor directory containing a `.winter/` directory. This
 
 ## CLI contract
 
-The dashboard and its diff actions are coupled to the `winter ws status --json` output at `schema_version: 1`. The specific fields consumed are:
+The dashboard and its diff actions are coupled to the `winter workspace status --json` output at `schema_version: 1`. The specific fields consumed are:
 
 | Field | Used for |
 |---|---|
 | `wt.main_branch` | gate for cyan/orange tracking markers (diverged vs upstream) |
 | `wt.upstream` | same gate — compared against `"origin/" .. main_branch` |
-| `wt.tracking_ahead` / `wt.tracking_behind` | divergence indicator `[+A,-B]` |
+| `wt.tracking_ahead` / `wt.tracking_behind` | divergence indicator `[+A, -B]` |
 | `wt.tracking_ref_present` | unborn-upstream indicator `[+]` |
 | `env.extensions` | badge values rendered in `WinterDashBadge` |
-| `status.dashboard.resolved_layout` | layout orientation (`"repos-as-rows"` or future values) |
+
+The service pane reads `envs[] {env, port_base, services[] {name, state, health, ports}}` from `winter workspace service status --json`.
 
 See `workspace:/context/winter/cli/usage/ws/status.md` for the full `ws status --json` wire contract. When the CLI schema changes, re-verify these field paths before shipping.

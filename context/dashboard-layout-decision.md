@@ -1,83 +1,54 @@
-# Dashboard layout dependency decision
+# Dashboard layout decision
 
-## Decision: use `Snacks.win` (snacks.nvim)
+## Decision: three floating panes, or the same panes in a tab
 
-The winter.nvim dashboard window is rendered through `Snacks.win` from the
-[snacks.nvim](https://github.com/folke/snacks.nvim) library.
+The dashboard is a search box, the status grid, and the services, opened with
+`nvim_open_win`. By default they float over the editor, because the usual visit is
+short: open, find a worktree, go there. `dashboard.position = "tab"` puts the same
+panes in a tab of ordinary windows, for keeping the dashboard around.
 
-## Options considered
+There is no window library: three panes that move, resize and close together are
+placed by one pure function, `M.layout`. The grid is two-dimensional, and
+drawing one in a picker's list means overriding snacks internals, so the dashboard is
+not a picker. It copies the picker's behavior instead: where a key has a meaning in
+the pickers, it has the same one here unless the grid gives a reason not to.
 
-### 1. snacks.nvim (`Snacks.win`) — CHOSEN
+## Look
 
-**Footprint:** snacks.nvim is already a **hard dependency** of winter.nvim (the
-worktrees picker uses `Snacks.picker`). Choosing `Snacks.win` adds zero new
-package dependencies.
+- The float takes its background, border, title and prompt from the `SnacksPicker*` groups, so a theme that styles the pickers styles it too. Without
+  snacks it has Neovim's own float colors.
+- In the grid only the selected cell is bright, repo names included, because the keys
+  act on the cell; the rest of its row has a fainter tint.
+- The services pane has a selection of its own, a whole scope or one service, which
+  follows the grid's environment until the pane is entered. `u` `d` `r` act on it.
+- It opens on the grid, unlike a picker: the dashboard is for getting around, and finding
+  is one key away (`/` clears and types, `i` resumes).
+- The selection stands in for the cursor, which is hidden while the grid has focus.
+- The pane with the keyboard has a lit border and the theme's background; the others are
+  darker, since typing means something else in each.
+- Every pane sets `winhighlight`, even to nothing. A new window otherwise inherits the
+  value another plugin left behind, such as a file tree's.
+- Columns widen toward the widths of winter's own dashboard where there is room, and
+  the legend sits centered on the last line.
 
-**Feature fit:** `Snacks.win` supports every layout the dashboard needs out of
-the box:
-- Docked splits (`position = "bottom" | "top" | "left" | "right"`) using split
-  commands, with `winfixheight`/`winfixwidth` applied automatically.
-- Floating/popup windows (`position = "float"`) with backdrop dimming, border
-  styles, and fractional or absolute sizing.
-- An explicit `buf` field that lets callers supply their own pre-existing buffer
-  — critical for the dashboard, which must reuse its persistent `nofile` buffer
-  across toggle cycles so the module-level `_bufnr` and timer state keep
-  targeting the same buffer.
-- Built-in `minimal` mode (strips line numbers, sign column, wrap, etc.) that
-  is exactly right for a status display.
+## Focus in the float
 
-**Maintenance:** one dependency instead of two; upstream handles cross-Neovim
-API compatibility.
+- Typing is the default, as in a picker, so moving the selection has keys that work
+  while typing: `<C-h/j/k/l>`.
+- Ending insert mode stays in the search box, as in a picker, so the search can be
+  edited in normal mode.
+- Global mappings are covered in all three panes (`winter.keys`), because they act on the
+  windows behind. Winter's own keep working, as do keys that only stand for another.
+- `<C-w>` motions are remapped to lead only from pane to pane. Neovim's own would
+  reach the windows behind.
+- Focus is never forced back: that flickers, and breaks the keys that caused it.
+  Entering a window behind closes the dashboard instead, as it does a picker.
+- Another tab is not a window behind, so a diff leaves the dashboard open.
 
-### 2. nui.nvim
+## Consequences
 
-nui.nvim is a capable popup/split library with a clean API. However:
-- It is **not already installed** — adding it would be a new user-facing
-  dependency. Requiring a second plugin manager entry solely for dashboard
-  layout is not justified when snacks already provides equivalent capability.
-
-### 3. Hand-rolled `nvim_open_win` / `split` commands
-
-Feasible, but this means reimplementing border rendering, fractional sizing
-helpers, backdrop dimming, resize listeners, and winfixheight/winfixwidth
-bookkeeping — all things snacks already provides and maintains. Maintenance cost
-is high for zero benefit given that snacks is already required.
-
-## Default layout position: `"bottom"`
-
-The dashboard renders a grid of environments × repos with status indicators.
-That content is inherently **horizontal** — each row is one repo, each
-column is one env. A bottom-docked split (`:WinterDashboard`) mirrors the
-shape of terminal panels and file-tree splits that Neovim users are already
-familiar with and keeps the main editing area unobscured.
-
-A default height of `15` lines is enough to show 8–10 environments plus headers
-without taking over the screen. Users who prefer a floating popup can set
-`dashboard.position = "float"`.
-
-## Config schema
-
-```lua
-require("winter").setup({
-  dashboard = {
-    position = "bottom",   -- "bottom"|"top"|"left"|"right"|"float"
-    size     = 15,         -- lines for bottom/top, cols for left/right,
-                           -- or { width = 0.8, height = 0.6 } for float
-    border   = "rounded",  -- any snacks border string; only used for "float"
-    title    = " Winter ", -- window title string; nil disables
-  },
-})
-```
-
-`size` semantics:
-- For dock positions (`bottom`/`top`): integer → height in lines; fraction
-  0 < n < 1 → fraction of the editor height.
-- For dock positions (`left`/`right`): integer → width in columns; fraction
-  0 < n < 1 → fraction of the editor width.
-- For `float`: table `{ width = <number>, height = <number> }` where each value
-  follows the same integer/fraction rule. A plain number is treated as
-  `{ width = n, height = n }`.
-
-Full `Snacks.win` option pass-through is deliberately NOT exposed. The
-`dashboard` config table maps to a small, opinionated subset; direct
-`Snacks.win` customisation is not a goal for this phase.
+- The panes live and die together. A file opened in one moves to the window behind
+  the float; in a tab it stays and the other panes close.
+- Window options are set per window and buffer (`vim.wo[win][0]`), so they do not
+  stick to a file opened there.
+- The grid buffer persists between uses; the search and service buffers do not.

@@ -25,7 +25,7 @@
 ---   3. If a session file for `path` exists, `source` it.
 ---   4. Otherwise, if `create_sessions`, write a new session for next time.
 ---   All session I/O is pcall-wrapped; failures degrade to the plain `cd` and
----   surface a single WARN. Routine switches are silent.
+---   surface a single WARN. Every switch is announced with an INFO notification.
 ---@brief ]]
 
 local M = {}
@@ -69,6 +69,9 @@ function M.switch_to(path, label, opts)
   local cd_command = opts.cd_command or "cd"
   local abs = vim.fn.fnamemodify(path, ":p")
 
+  -- The dashboard can ask for a switch from inside its own float.
+  require("winter.tui").close()
+
   if (use_sessions or create_sessions) and session_dir then
     vim.fn.mkdir(session_dir, "p")
   end
@@ -93,8 +96,13 @@ function M.switch_to(path, label, opts)
     return
   end
 
+  local function announce()
+    local cwd = vim.fn.fnamemodify(vim.fn.getcwd(), ":~")
+    vim.notify("Changed directory to " .. cwd, vim.log.levels.INFO, { title = label or "winter" })
+  end
+
   if not (use_sessions or create_sessions) or not session_dir then
-    return
+    return announce()
   end
 
   local sf = M.session_file(abs, session_dir)
@@ -107,7 +115,7 @@ function M.switch_to(path, label, opts)
     if not ok then
       vim.notify(("winter.nvim: session load failed for %s (%s)"):format(label, tostring(err)), vim.log.levels.WARN)
     end
-    return
+    return announce()
   end
 
   -- 4. No session yet — create one only if the user opted in.
@@ -119,6 +127,7 @@ function M.switch_to(path, label, opts)
       vim.notify(("winter.nvim: session save failed for %s (%s)"):format(label, tostring(err)), vim.log.levels.WARN)
     end
   end
+  announce()
 end
 
 return M

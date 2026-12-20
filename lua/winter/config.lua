@@ -9,12 +9,16 @@
 ---@field cd_command string Vim cd command scope: "cd" | "tcd" | "lcd" (default: "cd")
 ---@field diff Winter.DiffConfig Cross-repo feature diff viewer (see winter.diff)
 ---@field dashboard Winter.DashboardConfig Dashboard window layout (see winter.dashboard)
+---@field workspaces Winter.WorkspacesConfig Where :WinterWorkspaces looks (see winter.workspaces)
+
+---@class Winter.WorkspacesConfig
+---@field dirs string[] Directories to search (default: { "~" })
+---@field depth integer How many levels below each directory a workspace may sit (default: 4)
 
 ---@class Winter.DashboardConfig
----@field position? string Window position: "bottom"|"top"|"left"|"right"|"float" (default: "bottom")
----@field size? number|table<string,number> Window size. Integer = lines/cols for dock; 0<n<1 = fraction. For "float": {width=n, height=n}. (default: 15)
----@field border? string Border style for "float" position (any snacks border string, e.g. "rounded", "single", "double"). (default: "rounded")
----@field title? string Window title string shown in the border. nil disables. (default: " Winter ")
+---@field position? "float"|"tab" Float over the editor, or fill a tab (default: "float")
+---@field size? { width: number, height: number } Size of the float: fractions of the editor, or cells when above 1 (default: 0.9 each)
+---@field keys? table<string, string|false|fun(sel: winter.Selection, ctx: winter.ActionContext)> Keys to change: an action name from winter.actions, a function, or false
 
 ---@class Winter.PickerConfig
 ---@field layout? string snacks.nvim layout name (e.g. "default", "ivy", "telescope")
@@ -47,10 +51,12 @@ M.defaults = {
     layout = nil,
   },
   dashboard = {
-    position = "bottom",
-    size = 15,
-    border = "rounded",
-    title = " Winter ",
+    position = "float",
+    size = { width = 0.9, height = 0.9 },
+  },
+  workspaces = {
+    dirs = { "~" },
+    depth = 4,
   },
 }
 
@@ -114,38 +120,27 @@ function M.validate(opts)
     _validate("keymaps.open", opts.keymaps.open, "string", true)
   end
 
+  _validate("workspaces", opts.workspaces, "table", true)
+  if opts.workspaces then
+    _validate("workspaces.dirs", opts.workspaces.dirs, "table", true)
+    _validate("workspaces.depth", opts.workspaces.depth, "number", true)
+  end
+
   _validate("dashboard", opts.dashboard, "table", true)
 
   if opts.dashboard then
     local d = opts.dashboard
+    _validate("dashboard.keys", d.keys, "table", true)
     _validate("dashboard.position", d.position, "string", true)
-    _validate("dashboard.border", d.border, "string", true)
-    _validate("dashboard.title", d.title, "string", true)
-
-    if d.position ~= nil then
-      local valid_positions = { bottom = true, top = true, left = true, right = true, float = true }
-      if not valid_positions[d.position] then
-        error(
-          ("winter.nvim: dashboard.position must be one of bottom|top|left|right|float, got %q"):format(d.position),
-          2
-        )
-      end
+    if d.position ~= nil and d.position ~= "float" and d.position ~= "tab" then
+      error(("winter.nvim: dashboard.position must be float or tab, got %q"):format(d.position), 2)
     end
-
     if d.size ~= nil then
-      local size_ok = false
-      if type(d.size) == "number" then
-        -- integer lines/cols or fraction 0 < n < 1; must be positive
-        size_ok = d.size > 0
-      elseif type(d.size) == "table" then
-        -- float: { width = <number>, height = <number> }
-        size_ok = type(d.size.width) == "number"
-          and type(d.size.height) == "number"
-          and d.size.width > 0
-          and d.size.height > 0
-      end
-      if not size_ok then
-        error("winter.nvim: dashboard.size must be a positive number or {width=number, height=number}", 2)
+      local size = type(d.size) == "table" and d.size or {}
+      for _, side in ipairs({ "width", "height" }) do
+        if type(size[side]) ~= "number" or size[side] <= 0 then
+          error("winter.nvim: dashboard.size must be { width = number, height = number }, both positive", 2)
+        end
       end
     end
   end

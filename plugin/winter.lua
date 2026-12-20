@@ -52,6 +52,12 @@ local subcommands = {
     local opts = (#winter_args > 0) and { winter_args = winter_args } or nil
     require("winter").dashboard(opts)
   end,
+  tui = function(args)
+    require("winter").tui((#args > 0) and { winter_args = args } or nil)
+  end,
+  workspaces = function(_args)
+    require("winter").workspaces()
+  end,
   refresh = function(_args)
     require("winter").dashboard_refresh()
   end,
@@ -68,6 +74,14 @@ vim.api.nvim_create_user_command("WinterWorktrees", function(cmd_opts)
 end, {
   nargs = "*",
   desc = "Open the winter worktrees picker (optional: pass global winter args)",
+})
+
+-- :WinterWorkspaces
+-- Opens the workspaces picker (see config.workspaces for where it looks).
+vim.api.nvim_create_user_command("WinterWorkspaces", function()
+  require("winter").workspaces()
+end, {
+  desc = "Find a winter workspace",
 })
 
 -- :WinterDiff[!] [env] [--repo <name>] [winter-args...]

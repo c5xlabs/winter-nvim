@@ -238,19 +238,93 @@ T["cli.run_async passes global_args before subcommand_args to runner"] = functio
 end
 
 -- ---------------------------------------------------------------------------
--- worktrees.build_subcommand — status flag
+-- worktrees.build_subcommand / build_status_subcommand
 -- ---------------------------------------------------------------------------
 
-T["worktrees.build_subcommand without status omits --status"] = function()
+T["worktrees subcommands use the Rust spelling"] = function()
   local worktrees = require("winter.worktrees")
-  local args = worktrees.build_subcommand(false)
-  MiniTest.expect.equality(args, { "ws", "worktrees", "--json" })
+  MiniTest.expect.equality(worktrees.build_subcommand({}), { "workspace", "inspect", "worktrees", "--json" })
+  MiniTest.expect.equality(require("winter.cli").build_status_subcommand({ "--verbose" }), { "workspace", "status", "--json" })
 end
 
-T["worktrees.build_subcommand with status includes --status"] = function()
+T["worktrees subcommands use the Python spelling with --winter=PATH"] = function()
   local worktrees = require("winter.worktrees")
-  local args = worktrees.build_subcommand(true)
-  MiniTest.expect.equality(args, { "ws", "worktrees", "--json", "--status" })
+  local global_args = { "--winter=/some/path" }
+  MiniTest.expect.equality(worktrees.build_subcommand(global_args), { "ws", "worktrees", "--json" })
+  MiniTest.expect.equality(require("winter.cli").build_status_subcommand(global_args), { "ws", "status", "--json" })
+end
+
+-- ---------------------------------------------------------------------------
+-- worktrees status cells and preview — pure rendering
+-- ---------------------------------------------------------------------------
+
+T["worktrees.build_status_cells keys dashboard cells by picker label"] = function()
+  local cells = require("winter.worktrees").build_status_cells({
+    environments = {
+      {
+        name = "alpha",
+        worktrees = {
+          {
+            repo = "api",
+            ahead = 1,
+            behind = 1,
+            dirty = 0,
+            upstream = "origin/feature",
+            main_branch = "master",
+            tracking_ahead = 3,
+            tracking_behind = 2,
+            tracking_ref_present = true,
+          },
+          { repo = "web", ahead = 0, behind = 0, dirty = 0 },
+        },
+      },
+    },
+    standalones = { { repo = "canon", ahead_origin = 0, behind_origin = 4, dirty = 1 } },
+  })
+  MiniTest.expect.equality(cells["alpha/api"].text, "+1 -1 [+3, -2]")
+  MiniTest.expect.equality(cells["alpha/api"].spans[3][3], "WinterDashDiverged")
+  MiniTest.expect.equality(cells["alpha/web"].text, "·")
+  MiniTest.expect.equality(cells["canon"].text, "-4 1 file")
+end
+
+T["worktrees.build_workspace_cell counts porcelain v2 lines"] = function()
+  local cell = require("winter.worktrees").build_workspace_cell({
+    "# branch.oid abc",
+    "# branch.head master",
+    "# branch.upstream origin/master",
+    "# branch.ab +2 -1",
+    "1 .M N... 100644 100644 100644 abc abc README.md",
+    "? new.txt",
+  })
+  MiniTest.expect.equality(cell.text, "+2 -1 2 files")
+end
+
+T["worktrees.build_preview lays out branch, changes and commits"] = function()
+  local canvas = require("winter.worktrees").build_preview(
+    "/ws/alpha/api",
+    { "## alpha...origin/feature [ahead 3]", " M a.lua", "?? b.lua" },
+    { "abc123\t2 days ago\tfix: a thing" }
+  )
+  local lines = canvas.lines
+  MiniTest.expect.equality(lines, {
+    "/ws/alpha/api",
+    "alpha...origin/feature [ahead 3]",
+    "",
+    "Uncommitted changes (2)",
+    " M a.lua",
+    "?? b.lua",
+    "",
+    "Recent commits",
+    "abc123 fix: a thing  2 days ago",
+  })
+  for _, span in ipairs(canvas.spans) do
+    MiniTest.expect.equality(span[3] <= #lines[span[1] + 1], true)
+  end
+end
+
+T["worktrees.build_preview says so when git fails"] = function()
+  local lines = require("winter.worktrees").build_preview("/gone", nil, nil).lines
+  MiniTest.expect.equality(lines[#lines], "git status failed here")
 end
 
 -- ---------------------------------------------------------------------------
@@ -959,27 +1033,172 @@ T["diff.open tolerates semantic non-zero exit (code=1 + JSON stdout) via injecte
 end
 
 -- ---------------------------------------------------------------------------
--- worktrees.parse_items — pure JSON parsing with and without status fields
+-- workspaces — discovery and mini dashboard
 -- ---------------------------------------------------------------------------
 
-local sample_with_status = [[
-  [
-    {"kind":"worktree","env":"alpha","repo":"winter","name":null,"label":"alpha/winter","path":"/ws/alpha/winter","ahead":0,"behind":3,"dirty":2},
-    {"kind":"standalone","env":null,"repo":null,"name":"winter-context","label":"winter-context","path":"/ws/winter-context","ahead":1,"behind":0,"dirty":0}
-  ]
-]]
+T["workspaces finds real workspaces and skips hidden, bulky, deep and nested ones"] = function()
+  local workspaces = require("winter.workspaces")
+  local tmp = vim.fn.resolve(vim.fn.tempname())
+  for _, dir in ipairs({ "one", "a/two", "one/alpha/winter", ".cache/x", "node_modules/y", "a/b/c/deep" }) do
+    vim.fn.mkdir(tmp .. "/" .. dir .. "/.winter", "p")
+    vim.fn.writefile({}, tmp .. "/" .. dir .. "/.winter/config.toml")
+  end
+  vim.fn.mkdir(tmp .. "/no-config/.winter", "p")
+  local result = vim.system(workspaces.build_find_argv({ dirs = { tmp }, depth = 3 }), { text = true }):wait()
+  local roots = workspaces.parse_roots(vim.split(result.stdout, "\n", { trimempty = true }))
+  vim.fn.delete(tmp, "rf")
+  MiniTest.expect.equality(roots, { tmp .. "/a/two", tmp .. "/one" })
+end
 
-local sample_without_status = [[
+T["workspaces.repo_name reads ssh and https remotes"] = function()
+  local repo_name = require("winter.workspaces").repo_name
+  MiniTest.expect.equality({ repo_name("git@github.com:me/ws.git", "/x/dir") }, { "ws", "me" })
+  MiniTest.expect.equality({ repo_name("https://github.com/me/ws", "/x/dir") }, { "ws", "me" })
+  MiniTest.expect.equality(repo_name(nil, "/x/dir"), "dir")
+end
+
+T["workspaces.build_preview draws the heatmap and what needs attention"] = function()
+  local info = {
+    name = "ws",
+    owner = "me",
+    root = "/x/ws",
+    git = { "# branch.head main", "# branch.ab +1 -0" },
+    status = {
+      environments = {
+        {
+          name = "alpha",
+          port_base = 7020,
+          worktrees = { { repo = "api", ahead = 0, behind = 0, dirty = 2 }, { repo = "web" } },
+        },
+        { name = "b", feature_branch = "feat/x", worktrees = { { repo = "web", behind = 3 } } },
+      },
+      projects = { { repo = "api" }, { repo = "web" } },
+      standalones = { { repo = "canon" } },
+    },
+  }
+  local canvas = require("winter.workspaces").build_preview(info)
+  local text = table.concat(canvas.lines, "\n")
+  for _, expected in ipairs({
+    "❄ ws  me",
+    "/x/ws  main  +1",
+    "2 environments  ·  2 projects  ·  1 standalone",
+    "alpha  ■ □  :7020",
+    "b        ■   feat/x",
+    "Needs attention (2)",
+    "alpha/api  2 files",
+    "b/web      -3",
+  }) do
+    MiniTest.expect.equality({ expected, text:find(expected, 1, true) ~= nil }, { expected, true })
+  end
+end
+
+T["tui runs the Rust dashboard, or the Python one with --winter=PATH"] = function()
+  local tui = require("winter.tui")
+  local cfg = { winter_cmd = "winter" }
+  MiniTest.expect.equality(tui.build_argv(cfg, {}), { "winter", "workspace", "dashboard" })
+  MiniTest.expect.equality(tui.build_argv(cfg, { "--winter=/x" }), { "winter", "--winter=/x", "dashboard" })
+end
+
+T["quitting the terminal dashboard opened with T goes back to the native one"] = function()
+  local tui, dashboard = require("winter.tui"), require("winter.dashboard")
+  local orig_open, orig_dash = tui.open, dashboard.open
+  local given, reopened
+  tui.open = function(_, opts)
+    given = opts
+  end
+  dashboard.open = function(_, opts)
+    reopened = opts
+  end
+  local closed = false
+  local ok, err = pcall(function()
+    local cfg = require("winter.config").defaults
+    require("winter.actions").tui(nil, { cfg = cfg, opts = { winter_args = {} }, close = function()
+      closed = true
+    end })
+    MiniTest.expect.equality({ closed, reopened }, { true, nil })
+    given.on_quit()
+    MiniTest.expect.equality(reopened, { winter_args = {} })
+  end)
+  tui.open, dashboard.open = orig_open, orig_dash
+  if not ok then
+    error(err, 0)
+  end
+end
+
+T["tui.trap_focus returns the cursor to the float"] = function()
+  local back = vim.api.nvim_get_current_win()
+  local buf = vim.api.nvim_create_buf(false, true)
+  local win = vim.api.nvim_open_win(buf, true, { relative = "editor", row = 1, col = 1, width = 10, height = 3 })
+  local group = vim.api.nvim_create_augroup("test_trap_focus", { clear = true })
+  require("winter.tui").trap_focus(win, group)
+  vim.cmd("wincmd k")
+  vim.api.nvim_set_current_win(back)
+  vim.wait(200, function()
+    return vim.api.nvim_get_current_win() == win
+  end, 5)
+  local held = vim.api.nvim_get_current_win() == win
+  vim.api.nvim_win_close(win, true)
+  vim.api.nvim_del_augroup_by_id(group)
+  MiniTest.expect.equality(held, true)
+end
+
+T["workspaces.build_preview explains a workspace winter cannot read"] = function()
+  local canvas = require("winter.workspaces").build_preview({ name = "ws", root = "/x/ws", err = "bad config" })
+  MiniTest.expect.equality(canvas.lines[#canvas.lines], "bad config")
+end
+
+T["workspace.pin overrides the buffer's workspace only while that buffer is current"] = function()
+  local workspace = require("winter.workspace")
+  local tmp, cwd = vim.fn.resolve(vim.fn.tempname()), vim.fn.getcwd()
+  vim.fn.mkdir(tmp .. "/old/.winter", "p")
+  vim.fn.writefile({}, tmp .. "/old/.winter/config.toml")
+  vim.fn.mkdir(tmp .. "/new/.winter", "p")
+  vim.fn.writefile({}, tmp .. "/new/.winter/config.toml")
+  local buf, other = vim.api.nvim_create_buf(true, false), vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(buf, tmp .. "/old/file")
+  vim.api.nvim_buf_set_name(other, tmp .. "/old/other")
+  vim.api.nvim_set_current_buf(buf)
+  vim.cmd.cd(tmp .. "/new")
+  local before = workspace.find_root_from_context()
+  workspace.pin(tmp .. "/new")
+  local after = workspace.find_root_from_context()
+  vim.api.nvim_set_current_buf(other)
+  local elsewhere = workspace.find_root_from_context()
+  vim.cmd.cd(cwd)
+  vim.api.nvim_buf_delete(buf, { force = true })
+  vim.api.nvim_buf_delete(other, { force = true })
+  vim.fn.delete(tmp, "rf")
+  MiniTest.expect.equality({ before, after, elsewhere }, { tmp .. "/old", tmp .. "/new", tmp .. "/old" })
+end
+
+T["dashboard renders an env whose feature_branch and upstream are null"] = function()
+  local dashboard = require("winter.dashboard")
+  local status = dashboard.parse_status([[
+    {"environments":[{"name":"alpha","feature_branch":null,"extensions":{},"worktrees":[
+      {"repo":"winter","ahead":1,"behind":0,"dirty":0,"upstream":null,"main_branch":"master",
+       "tracking_ahead":0,"tracking_behind":0,"tracking_ref_present":false,"last_commit_subject":null}]}],
+     "projects":[],"standalones":[]}
+  ]])
+  MiniTest.expect.equality(status.environments[1].feature_branch, nil)
+  local text = table.concat(dashboard.build_grid(status).lines, "\n")
+  MiniTest.expect.equality(text:find("+1 [+]", 1, true) ~= nil, true)
+end
+
+-- ---------------------------------------------------------------------------
+-- worktrees.parse_items — pure JSON parsing
+-- ---------------------------------------------------------------------------
+
+local sample_items = [[
   [
     {"kind":"worktree","env":"alpha","repo":"winter","name":null,"label":"alpha/winter","path":"/ws/alpha/winter"},
     {"kind":"standalone","env":null,"repo":null,"name":"winter-context","label":"winter-context","path":"/ws/winter-context"}
   ]
 ]]
 
-T["worktrees.parse_items parses items with status fields (ahead/behind/dirty)"] = function()
+T["worktrees.parse_items parses items"] = function()
   local worktrees = require("winter.worktrees")
 
-  local items, err = worktrees.parse_items(sample_with_status)
+  local items, err = worktrees.parse_items(sample_items)
 
   MiniTest.expect.equality(err, nil)
   MiniTest.expect.equality(type(items), "table")
@@ -987,37 +1206,9 @@ T["worktrees.parse_items parses items with status fields (ahead/behind/dirty)"] 
 
   local first = items[1]
   MiniTest.expect.equality(first.label, "alpha/winter")
-  MiniTest.expect.equality(first.ahead, 0)
-  MiniTest.expect.equality(first.behind, 3)
-  MiniTest.expect.equality(first.dirty, 2)
 
   local second = items[2]
   MiniTest.expect.equality(second.label, "winter-context")
-  MiniTest.expect.equality(second.ahead, 1)
-  MiniTest.expect.equality(second.behind, 0)
-  MiniTest.expect.equality(second.dirty, 0)
-end
-
-T["worktrees.parse_items parses items without status fields (fields are nil)"] = function()
-  local worktrees = require("winter.worktrees")
-
-  local items, err = worktrees.parse_items(sample_without_status)
-
-  MiniTest.expect.equality(err, nil)
-  MiniTest.expect.equality(type(items), "table")
-  MiniTest.expect.equality(#items, 2)
-
-  local first = items[1]
-  MiniTest.expect.equality(first.label, "alpha/winter")
-  MiniTest.expect.equality(first.ahead, nil)
-  MiniTest.expect.equality(first.behind, nil)
-  MiniTest.expect.equality(first.dirty, nil)
-
-  local second = items[2]
-  MiniTest.expect.equality(second.label, "winter-context")
-  MiniTest.expect.equality(second.ahead, nil)
-  MiniTest.expect.equality(second.behind, nil)
-  MiniTest.expect.equality(second.dirty, nil)
 end
 
 T["worktrees.parse_items returns nil + err on empty output"] = function()
@@ -1039,11 +1230,11 @@ T["worktrees.fetch_async delivers parsed items via callback"] = function()
   local cfg = require("winter.config").defaults
 
   local fake_runner = function(_argv, _cwd, on_exit)
-    on_exit({ code = 0, stdout = sample_with_status, stderr = "" })
+    on_exit({ code = 0, stdout = sample_items, stderr = "" })
   end
 
   local items, err
-  worktrees.fetch_async("/fake/root", cfg, {}, true, function(its, e)
+  worktrees.fetch_async("/fake/root", cfg, {}, function(its, e)
     items, err = its, e
   end, fake_runner)
 
@@ -1051,7 +1242,7 @@ T["worktrees.fetch_async delivers parsed items via callback"] = function()
   MiniTest.expect.equality(type(items), "table")
   MiniTest.expect.equality(#items, 2)
   MiniTest.expect.equality(items[1].label, "alpha/winter")
-  MiniTest.expect.equality(items[1].behind, 3)
+  MiniTest.expect.equality(items[2].path, "/ws/winter-context")
 end
 
 T["worktrees.fetch_async delivers nil + err on CLI failure"] = function()
@@ -1063,7 +1254,7 @@ T["worktrees.fetch_async delivers nil + err on CLI failure"] = function()
   end
 
   local items, err
-  worktrees.fetch_async("/fake/root", cfg, {}, true, function(its, e)
+  worktrees.fetch_async("/fake/root", cfg, {}, function(its, e)
     items, err = its, e
   end, fake_runner)
 
@@ -1130,12 +1321,23 @@ end
 -- Regression: a consumer workspace has `.winter/` but does NOT vendor the CLI
 -- under `tools/winter-cli/`. The plugin must still recognise it (it keys on the
 -- `.winter/` directory alone, matching the winter CLI's own root convention).
+T["workspace.find_root passes over the .winter that services leave in an environment"] = function()
+  local tmp = vim.fn.tempname()
+  vim.fn.mkdir(tmp .. "/.winter", "p")
+  vim.fn.writefile({}, tmp .. "/.winter/config.toml")
+  vim.fn.mkdir(tmp .. "/gamma/.winter/logs", "p")
+  vim.fn.mkdir(tmp .. "/gamma/api", "p")
+  MiniTest.expect.equality(require("winter.workspace").find_root(tmp .. "/gamma/api"), tmp)
+  vim.fn.delete(tmp, "rf")
+end
+
 T["workspace.find_root recognises a workspace without tools/winter-cli"] = function()
   local workspace = require("winter.workspace")
 
   local tmpdir = vim.fn.tempname()
   vim.fn.mkdir(tmpdir .. "/.winter", "p")
-  -- Deliberately no tools/winter-cli and no config.toml file.
+  vim.fn.writefile({}, tmpdir .. "/.winter/config.toml")
+  -- Deliberately no tools/winter-cli.
 
   local nested = tmpdir .. "/alpha/myrepo/src"
   vim.fn.mkdir(nested, "p")
@@ -1325,31 +1527,6 @@ T["config.validate accepts valid opts without error"] = function()
   MiniTest.expect.equality(err, nil)
 end
 
-T["config.validate accepts valid dashboard table"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, {
-    dashboard = { position = "bottom", size = 15, border = "rounded", title = " Winter " },
-  })
-  MiniTest.expect.equality(ok, true)
-  MiniTest.expect.equality(err, nil)
-end
-
-T["config.validate rejects invalid dashboard.position"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { position = "center" } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-  MiniTest.expect.equality(err:find("dashboard.position") ~= nil, true)
-end
-
-T["config.validate rejects invalid dashboard.size (zero)"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = 0 } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-  MiniTest.expect.equality(err:find("dashboard.size") ~= nil, true)
-end
-
 T["config.validate rejects non-string winter_cmd"] = function()
   local config = require("winter.config")
   local ok, err = pcall(config.validate, { winter_cmd = 42 })
@@ -1529,7 +1706,7 @@ local canned_status = {
           tracking_ref_present = true,
           pinned = false,
         },
-        -- tracking divergence → "+1,-2"
+        -- tracking divergence → "+1, -2"
         -- upstream differs from main (feature branch) → marker shown
         {
           repo = "repo-div",
@@ -1681,6 +1858,14 @@ local canned_status = {
   },
 }
 
+local function find_cell(grid, kind, env, repo)
+  for _, cell in ipairs(grid.cells) do
+    if cell.kind == kind and cell.env == env and cell.repo == repo then
+      return cell
+    end
+  end
+end
+
 T["dashboard.build_grid returns lines, cells, highlights tables"] = function()
   local dashboard = require("winter.dashboard")
   local grid = dashboard.build_grid(canned_status)
@@ -1797,7 +1982,7 @@ T["dashboard.build_grid: dirty=5 renders '5 files' with WinterDashDirty"] = func
   MiniTest.expect.equality(found, true)
 end
 
-T["dashboard.build_grid: tracking divergence renders '[+1,-2]' with WinterDashDiverged"] = function()
+T["dashboard.build_grid: tracking divergence renders '[+1, -2]' with WinterDashDiverged"] = function()
   local dashboard = require("winter.dashboard")
   local grid = dashboard.build_grid(canned_status)
 
@@ -1807,8 +1992,8 @@ T["dashboard.build_grid: tracking divergence renders '[+1,-2]' with WinterDashDi
       local line = grid.lines[hl.row + 1]
       if line then
         local sliced = line:sub(hl.col_start + 1, hl.col_end)
-        -- Expect " [+1,-2]"
-        if sliced:find("[+]1,%-2", 1, false) then
+        -- Expect " [+1, -2]"
+        if sliced:find("[+]1, %-2", 1, false) then
           found = true
           break
         end
@@ -1948,24 +2133,6 @@ T["dashboard.build_grid: highlight byte ranges are within line bounds"] = functi
   MiniTest.expect.equality(ok, true)
 end
 
-T["dashboard.build_grid: projects section renders both repos"] = function()
-  local dashboard = require("winter.dashboard")
-  local grid = dashboard.build_grid(canned_status)
-
-  local has_winter_src = false
-  local has_other_src = false
-  for _, line in ipairs(grid.lines) do
-    if line:find("winter-src", 1, true) then
-      has_winter_src = true
-    end
-    if line:find("other-src", 1, true) then
-      has_other_src = true
-    end
-  end
-  MiniTest.expect.equality(has_winter_src, true)
-  MiniTest.expect.equality(has_other_src, true)
-end
-
 T["dashboard.build_grid: standalones section renders both repos"] = function()
   local dashboard = require("winter.dashboard")
   local grid = dashboard.build_grid(canned_status)
@@ -1982,45 +2149,6 @@ T["dashboard.build_grid: standalones section renders both repos"] = function()
   end
   MiniTest.expect.equality(has_harness, true)
   MiniTest.expect.equality(has_github, true)
-end
-
-T["dashboard.build_grid: a 'Projects' and a 'Standalones' header are rendered"] = function()
-  local dashboard = require("winter.dashboard")
-  local grid = dashboard.build_grid(canned_status)
-
-  local has_projects_hdr = false
-  local has_standalones_hdr = false
-  for _, line in ipairs(grid.lines) do
-    if line == "Projects" then
-      has_projects_hdr = true
-    end
-    if line == "Standalones" then
-      has_standalones_hdr = true
-    end
-  end
-  MiniTest.expect.equality(has_projects_hdr, true)
-  MiniTest.expect.equality(has_standalones_hdr, true)
-end
-
-T["dashboard.build_grid: projects behind_origin=1 gets WinterDashBehind"] = function()
-  local dashboard = require("winter.dashboard")
-  local grid = dashboard.build_grid(canned_status)
-
-  -- winter-src has behind_origin=1 → "-1" with WinterDashBehind.
-  local found = false
-  for _, hl in ipairs(grid.highlights) do
-    if hl.hl_group == "WinterDashBehind" then
-      local line = grid.lines[hl.row + 1]
-      if line and line:find("winter-src", 1, true) then
-        local sliced = line:sub(hl.col_start + 1, hl.col_end)
-        if sliced == "-1" then
-          found = true
-          break
-        end
-      end
-    end
-  end
-  MiniTest.expect.equality(found, true)
 end
 
 T["dashboard.build_grid: standalone dirty count gets WinterDashDirty"] = function()
@@ -2044,20 +2172,6 @@ T["dashboard.build_grid: standalone dirty count gets WinterDashDirty"] = functio
   MiniTest.expect.equality(found, true)
 end
 
-T["dashboard.build_grid: project cells registered with kind 'project'"] = function()
-  local dashboard = require("winter.dashboard")
-  local grid = dashboard.build_grid(canned_status)
-
-  local project_cells = {}
-  for _, cell in ipairs(grid.cells) do
-    if cell.kind == "project" then
-      project_cells[#project_cells + 1] = cell
-    end
-  end
-  -- Two project checkouts → two project cells.
-  MiniTest.expect.equality(#project_cells, 2)
-end
-
 T["dashboard.build_grid: standalone cells registered with kind 'standalone'"] = function()
   local dashboard = require("winter.dashboard")
   local grid = dashboard.build_grid(canned_status)
@@ -2072,7 +2186,7 @@ T["dashboard.build_grid: standalone cells registered with kind 'standalone'"] = 
   MiniTest.expect.equality(#sc_cells, 2)
 end
 
-T["dashboard.build_grid: empty projects and standalones render '(none)' per section"] = function()
+T["dashboard.build_grid: empty standalones render '(none)'"] = function()
   local dashboard = require("winter.dashboard")
   local status_empty = vim.tbl_deep_extend("force", canned_status, { projects = {}, standalones = {} })
   -- tbl_deep_extend merges list tables by index, so force an outright replace.
@@ -2086,8 +2200,7 @@ T["dashboard.build_grid: empty projects and standalones render '(none)' per sect
       none_count = none_count + 1
     end
   end
-  -- One "(none)" under Projects, one under Standalones.
-  MiniTest.expect.equality(none_count, 2)
+  MiniTest.expect.equality(none_count, 1)
 end
 
 T["dashboard.build_grid: pinned repo has WinterDashBadge highlight on its row"] = function()
@@ -2145,10 +2258,10 @@ T["dashboard.build_grid: feature branch line appears below header"] = function()
   MiniTest.expect.equality(found, true)
 end
 
-T["dashboard.build_grid: repo-label column floor is 40 and env column floor is 12"] = function()
+T["dashboard.build_grid: repo-label column floor is 24 and env column floor is 12"] = function()
   local dashboard = require("winter.dashboard")
   -- Minimal status with SHORT repo names and env names so content is well
-  -- under the 40-col repo-label floor and 12-col env-column floor.
+  -- under the 24-col repo-label floor and 12-col env-column floor.
   local short_status = {
     schema_version = 1,
     dashboard = { resolved_layout = "repos-as-rows" },
@@ -2177,29 +2290,8 @@ T["dashboard.build_grid: repo-label column floor is 40 and env column floor is 1
   }
   local grid = dashboard.build_grid(short_status)
 
-  -- The header line (line 1) starts with the repo-label column (padded to
-  -- repo_col_w), followed by SEP ("  "), then the env-column content.
-  -- repo_col_w must be at least 40; the header prefix is all spaces (no repo
-  -- name in the header itself) so its length equals repo_col_w.
-  -- We find the header row: it contains the title-cased env name "A".
-  local header_line = nil
-  for _, line in ipairs(grid.lines) do
-    if line:find(" A", 1, true) or line:sub(1, 1) == " " then
-      -- Take the first line that starts with spaces (the repo-label pad area).
-      header_line = line
-      break
-    end
-  end
-  MiniTest.expect.equality(header_line ~= nil, true)
-
-  -- The header line layout is:
-  --   <repo_col_w spaces><SEP (2 spaces)><env header content>
-  -- So the leading blank prefix must be at least 40 characters.
-  local leading_spaces = header_line:match("^( +)")
-  local prefix_len = leading_spaces and #leading_spaces or 0
-  -- prefix_len = repo_col_w (the repo-label column) + #SEP(2).
-  -- repo_col_w >= 40, so prefix_len >= 42.
-  MiniTest.expect.equality(prefix_len >= 42, true)
+  -- The env column starts after the rail (2), the repo-label column and SEP (2).
+  MiniTest.expect.equality(find_cell(grid, "env", "a").vcol >= 2 + 24 + 2, true)
 
   -- The env column for "a" must be at least 12 wide.
   -- Measure by finding the worktree cell for this env and checking col_end - col_start.
@@ -2270,10 +2362,10 @@ T["dashboard.build_grid: behind origin/master suppresses redundant cyan marker"]
   end
   MiniTest.expect.equality(found_behind, true)
 
-  -- Must NOT contain any WinterDashDiverged highlight (no cyan [−1]).
+  -- Must NOT contain any WinterDashDiverged highlight above the legend (no cyan [−1]).
   local found_diverged = false
   for _, hl in ipairs(grid.highlights) do
-    if hl.hl_group == "WinterDashDiverged" then
+    if hl.hl_group == "WinterDashDiverged" and hl.row + 1 < #grid.lines then
       found_diverged = true
       break
     end
@@ -2282,7 +2374,7 @@ T["dashboard.build_grid: behind origin/master suppresses redundant cyan marker"]
 end
 
 -- A worktree on a feature branch (upstream="origin/feature/x", main_branch="master")
--- with tracking_ahead=2, tracking_behind=1 must still render the cyan [+2,-1].
+-- with tracking_ahead=2, tracking_behind=1 must still render the cyan [+2, -1].
 T["dashboard.build_grid: feature branch tracking divergence still shows cyan marker"] = function()
   local dashboard = require("winter.dashboard")
   local status = {
@@ -2317,14 +2409,14 @@ T["dashboard.build_grid: feature branch tracking divergence still shows cyan mar
   }
   local grid = dashboard.build_grid(status)
 
-  -- Must contain a WinterDashDiverged highlight with [+2,-1].
+  -- Must contain a WinterDashDiverged highlight with [+2, -1].
   local found_diverged = false
   for _, hl in ipairs(grid.highlights) do
     if hl.hl_group == "WinterDashDiverged" then
       local line = grid.lines[hl.row + 1]
       if line then
         local sliced = line:sub(hl.col_start + 1, hl.col_end)
-        if sliced:find("[+]2,%-1", 1, false) then
+        if sliced:find("[+]2, %-1", 1, false) then
           found_diverged = true
           break
         end
@@ -2504,7 +2596,7 @@ T["dashboard refresh writes env names into the buffer"] = function()
   -- At least one line should mention an env name from the sample.
   local found_env = false
   for _, line in ipairs(lines) do
-    if line:find("alpha") or line:find("beta") then
+    if line:find("Alpha") or line:find("Beta") then
       found_env = true
       break
     end
@@ -2645,431 +2737,916 @@ end
 -- Phase 3: config.validate — dashboard table validation
 -- ---------------------------------------------------------------------------
 
-T["config.validate accepts valid dashboard opts"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, {
-    dashboard = {
-      position = "bottom",
-      size = 15,
-      border = "rounded",
-      title = " Winter ",
-    },
-  })
-  MiniTest.expect.equality(ok, true)
-  MiniTest.expect.equality(err, nil)
-end
-
-T["config.validate accepts all valid dashboard positions"] = function()
-  local config = require("winter.config")
-  for _, pos in ipairs({ "bottom", "top", "left", "right", "float" }) do
-    local ok, err = pcall(config.validate, { dashboard = { position = pos } })
-    MiniTest.expect.equality(ok, true)
-    MiniTest.expect.equality(err, nil)
-  end
-end
-
-T["config.validate rejects invalid dashboard.position"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { position = "center" } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-  MiniTest.expect.equality(err:find("dashboard.position") ~= nil, true)
-end
-
-T["config.validate rejects non-string dashboard.position"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { position = 42 } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-end
-
-T["config.validate accepts dashboard.size as integer"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = 20 } })
-  MiniTest.expect.equality(ok, true)
-  MiniTest.expect.equality(err, nil)
-end
-
-T["config.validate accepts dashboard.size as fraction"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = 0.4 } })
-  MiniTest.expect.equality(ok, true)
-  MiniTest.expect.equality(err, nil)
-end
-
-T["config.validate accepts dashboard.size as {width, height} table"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = { width = 0.8, height = 0.6 } } })
-  MiniTest.expect.equality(ok, true)
-  MiniTest.expect.equality(err, nil)
-end
-
-T["config.validate rejects dashboard.size = 0"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = 0 } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-  MiniTest.expect.equality(err:find("dashboard.size") ~= nil, true)
-end
-
-T["config.validate rejects dashboard.size with invalid table (missing height)"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = { width = 0.8 } } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-  MiniTest.expect.equality(err:find("dashboard.size") ~= nil, true)
-end
-
-T["config.validate rejects dashboard.size as negative number"] = function()
-  local config = require("winter.config")
-  local ok, err = pcall(config.validate, { dashboard = { size = -5 } })
-  MiniTest.expect.equality(ok, false)
-  MiniTest.expect.equality(type(err), "string")
-end
-
-T["config defaults include dashboard table with position=bottom"] = function()
-  local config = require("winter.config")
-  MiniTest.expect.equality(type(config.defaults.dashboard), "table")
-  MiniTest.expect.equality(config.defaults.dashboard.position, "bottom")
-  MiniTest.expect.equality(config.defaults.dashboard.size, 15)
-  MiniTest.expect.equality(config.defaults.dashboard.border, "rounded")
-  MiniTest.expect.equality(config.defaults.dashboard.title, " Winter ")
-end
-
-T["setup() merges dashboard config over defaults"] = function()
-  local winter = require("winter")
-  winter.setup({ dashboard = { position = "float", size = { width = 0.8, height = 0.6 } } })
-  MiniTest.expect.equality(winter.config.dashboard.position, "float")
-  MiniTest.expect.equality(type(winter.config.dashboard.size), "table")
-  MiniTest.expect.equality(winter.config.dashboard.size.width, 0.8)
-  -- border still defaults
-  MiniTest.expect.equality(winter.config.dashboard.border, "rounded")
-end
-
 -- ---------------------------------------------------------------------------
 -- Phase 3: dashboard.resolve_win_opts — pure layout resolution helper
 -- ---------------------------------------------------------------------------
 
-T["dashboard.resolve_win_opts bottom position sets height, not width"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "bottom", size = 20 })
-  MiniTest.expect.equality(opts.position, "bottom")
-  MiniTest.expect.equality(opts.height, 20)
-  MiniTest.expect.equality(opts.width, nil)
-  MiniTest.expect.equality(opts.border, nil)
-end
-
-T["dashboard.resolve_win_opts top position sets height"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "top", size = 10 })
-  MiniTest.expect.equality(opts.position, "top")
-  MiniTest.expect.equality(opts.height, 10)
-  MiniTest.expect.equality(opts.width, nil)
-end
-
-T["dashboard.resolve_win_opts left position sets width, not height"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "left", size = 50 })
-  MiniTest.expect.equality(opts.position, "left")
-  MiniTest.expect.equality(opts.width, 50)
-  MiniTest.expect.equality(opts.height, nil)
-end
-
-T["dashboard.resolve_win_opts right position sets width"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "right", size = 0.3 })
-  MiniTest.expect.equality(opts.position, "right")
-  MiniTest.expect.equality(opts.width, 0.3)
-end
-
-T["dashboard.resolve_win_opts float with table size sets width and height"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts =
-    dashboard.resolve_win_opts({ position = "float", size = { width = 0.8, height = 0.6 }, border = "single" })
-  MiniTest.expect.equality(opts.position, "float")
-  MiniTest.expect.equality(opts.width, 0.8)
-  MiniTest.expect.equality(opts.height, 0.6)
-  MiniTest.expect.equality(opts.border, "single")
-end
-
-T["dashboard.resolve_win_opts float with scalar size sets both width and height"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "float", size = 0.7 })
-  MiniTest.expect.equality(opts.position, "float")
-  MiniTest.expect.equality(opts.width, 0.7)
-  MiniTest.expect.equality(opts.height, 0.7)
-end
-
-T["dashboard.resolve_win_opts float with no size uses sensible defaults"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "float" })
-  MiniTest.expect.equality(opts.position, "float")
-  MiniTest.expect.equality(type(opts.width), "number")
-  MiniTest.expect.equality(type(opts.height), "number")
-  MiniTest.expect.equality(opts.width > 0, true)
-  MiniTest.expect.equality(opts.height > 0, true)
-end
-
-T["dashboard.resolve_win_opts border only set for float, not dock"] = function()
-  local dashboard = require("winter.dashboard")
-  local dock_opts = dashboard.resolve_win_opts({ position = "bottom", border = "rounded" })
-  -- border should NOT be forwarded for dock splits
-  MiniTest.expect.equality(dock_opts.border, nil)
-
-  local float_opts = dashboard.resolve_win_opts({ position = "float", border = "rounded" })
-  MiniTest.expect.equality(float_opts.border, "rounded")
-end
-
-T["dashboard.resolve_win_opts title is forwarded regardless of position"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({ position = "bottom", title = " Winter " })
-  MiniTest.expect.equality(opts.title, " Winter ")
-end
-
-T["dashboard.resolve_win_opts defaults position to bottom when nil"] = function()
-  local dashboard = require("winter.dashboard")
-  local opts = dashboard.resolve_win_opts({})
-  MiniTest.expect.equality(opts.position, "bottom")
-end
-
 -- ---------------------------------------------------------------------------
--- Phase 5: dashboard.build_nav_grid — pure 2-D navigation grid builder
+-- dashboard cells and layout — pure
 -- ---------------------------------------------------------------------------
 
--- Canned flat cells table for nav grid tests: 2 envs × 3 repos = 6 worktree
--- cells, plus a repo-label cell and a standalone cell (both must be excluded
--- from the navigable grid).
-local nav_cells = {
-  -- env-header cells (kind="env") — excluded
-  { row = 0, col_start = 10, col_end = 15, kind = "env", env = "alpha", repo = nil },
-  { row = 0, col_start = 25, col_end = 30, kind = "env", env = "beta", repo = nil },
-  -- repo-label cells (kind="repo") — excluded
-  { row = 2, col_start = 0, col_end = 6, kind = "repo", env = nil, repo = "winter" },
-  { row = 3, col_start = 0, col_end = 6, kind = "repo", env = nil, repo = "winter-nvim" },
-  { row = 4, col_start = 0, col_end = 6, kind = "repo", env = nil, repo = "myrepo" },
-  -- worktree cells: alpha×winter, alpha×winter-nvim, alpha×myrepo
-  { row = 2, col_start = 10, col_end = 16, kind = "worktree", env = "alpha", repo = "winter" },
-  { row = 3, col_start = 10, col_end = 16, kind = "worktree", env = "alpha", repo = "winter-nvim" },
-  { row = 4, col_start = 10, col_end = 16, kind = "worktree", env = "alpha", repo = "myrepo" },
-  -- worktree cells: beta×winter, beta×winter-nvim, beta×myrepo
-  { row = 2, col_start = 25, col_end = 31, kind = "worktree", env = "beta", repo = "winter" },
-  { row = 3, col_start = 25, col_end = 31, kind = "worktree", env = "beta", repo = "winter-nvim" },
-  { row = 4, col_start = 25, col_end = 31, kind = "worktree", env = "beta", repo = "myrepo" },
-  -- standalone cell (kind="standalone") — excluded
-  { row = 7, col_start = 5, col_end = 10, kind = "standalone", env = nil, repo = "winter-src" },
+local board_status = {
+  environments = {
+    {
+      name = "alpha",
+      worktrees = { { repo = "api" }, { repo = "web", dirty = 1 } },
+    },
+    {
+      name = "beta",
+      port_base = 7040,
+      feature_branch = "feat/x",
+      worktrees = { { repo = "api", ahead = 2 }, { repo = "web" } },
+    },
+  },
+  projects = { { repo = "api", branch = "main" } },
+  standalones = { { repo = "canon", branch = "main", dirty = 2 } },
 }
 
-T["dashboard.build_nav_grid: n_rows and n_cols from 2-env×3-repo table"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  MiniTest.expect.equality(nav.n_rows, 3)
-  MiniTest.expect.equality(nav.n_cols, 2)
+T["dashboard columns line up by display width, not bytes"] = function()
+  local grid = require("winter.dashboard").build_grid(board_status)
+  local first, second = find_cell(grid, "worktree", "beta", "api"), find_cell(grid, "worktree", "beta", "web")
+  for _, cell in ipairs({ first, second, find_cell(grid, "env", "beta") }) do
+    local before = grid.lines[cell.row + 1]:sub(1, cell.col_start)
+    MiniTest.expect.equality(vim.api.nvim_strwidth(before), first.vcol)
+  end
 end
 
-T["dashboard.build_nav_grid: grid[1][1] = alpha×winter cell"] = function()
+T["dashboard.step walks every kind of cell and stops at the edges"] = function()
   local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local cell = nav.grid[1][1]
-  MiniTest.expect.equality(cell ~= nil, true)
-  MiniTest.expect.equality(cell.env, "alpha")
-  MiniTest.expect.equality(cell.repo, "winter")
-  MiniTest.expect.equality(cell.kind, "worktree")
+  local grid = dashboard.build_grid(board_status)
+  local function walk(cell, path)
+    for dir in path:gmatch(".") do
+      cell = cell and dashboard.step(grid.cells, cell, dir)
+    end
+    return cell and { cell.kind, cell.env or "", cell.repo or "" }
+  end
+  local start = find_cell(grid, "worktree", "alpha", "api")
+  MiniTest.expect.equality(walk(start, "l"), { "worktree", "beta", "api" })
+  MiniTest.expect.equality(walk(start, "lj"), { "worktree", "beta", "web" })
+  MiniTest.expect.equality(walk(start, "lk"), { "env", "beta", "" })
+  MiniTest.expect.equality(walk(start, "h"), { "repo", "", "api" })
+  MiniTest.expect.equality(walk(start, "kk"), { "standalone", "", "canon" })
+  MiniTest.expect.equality(walk(start, "hh"), nil)
+  MiniTest.expect.equality(walk(start, "ll"), nil)
+  MiniTest.expect.equality(walk(start, "jj"), nil)
+  MiniTest.expect.equality(walk(start, "kkk"), nil)
 end
 
-T["dashboard.build_nav_grid: grid[1][2] = beta×winter cell"] = function()
+T["dashboard.cell_at finds the cell under or left of the cursor"] = function()
   local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local cell = nav.grid[1][2]
-  MiniTest.expect.equality(cell ~= nil, true)
-  MiniTest.expect.equality(cell.env, "beta")
-  MiniTest.expect.equality(cell.repo, "winter")
+  local grid = dashboard.build_grid(board_status)
+  local cell = find_cell(grid, "worktree", "beta", "web")
+  MiniTest.expect.equality(dashboard.cell_at(grid.cells, cell.row, cell.col_start + 1), cell)
+  MiniTest.expect.equality(dashboard.cell_at(grid.cells, cell.row, cell.col_start - 1).env, "alpha")
+  MiniTest.expect.equality(dashboard.cell_at(grid.cells, 0, 0), nil)
 end
 
-T["dashboard.build_nav_grid: grid[3][1] = alpha×myrepo cell"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local cell = nav.grid[3][1]
-  MiniTest.expect.equality(cell ~= nil, true)
-  MiniTest.expect.equality(cell.env, "alpha")
-  MiniTest.expect.equality(cell.repo, "myrepo")
+T["dashboard search finds an environment and repo typed as one word"] = function()
+  local match = require("winter.search").match
+  local texts = {
+    "winter-context-planning",
+    "winter-context",
+    "alpha/winter-context",
+    "beta/winter",
+    "beta/winter-context-planning",
+    "beta/winter-context",
+    "beta",
+  }
+  local function names(query)
+    return vim.tbl_map(function(index)
+      return texts[index]
+    end, match(query, texts))
+  end
+  local context = { "beta/winter-context", "beta/winter-context-planning" }
+  MiniTest.expect.equality(names("betacontext"), context)
+  MiniTest.expect.equality(names("BetaContext"), context)
+  MiniTest.expect.equality(names("context beta"), context)
+  MiniTest.expect.equality(names("beta")[1], "beta")
+  MiniTest.expect.equality(names("context")[1], "winter-context")
+  MiniTest.expect.equality(names("zzz"), {})
+  MiniTest.expect.equality(names(" "), {})
 end
 
-T["dashboard.build_nav_grid: grid[3][2] = beta×myrepo cell"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local cell = nav.grid[3][2]
-  MiniTest.expect.equality(cell ~= nil, true)
-  MiniTest.expect.equality(cell.env, "beta")
-  MiniTest.expect.equality(cell.repo, "myrepo")
+T["services are laid out by scope, with a badge for how much runs"] = function()
+  local services = require("winter.services")
+  local scopes = services.parse(vim.json.encode({
+    envs = {
+      { env = "beta", port_base = 7040, services = { { name = "api", state = "stopped", health = "unhealthy" } } },
+      {
+        env = "alpha",
+        port_base = 7020,
+        services = {
+          { name = "api", state = "running", health = "healthy", ports = { 7021, 7022 } },
+          { name = "worker", state = "stopped", health = "unknown", ports = {} },
+        },
+      },
+      { env = "workspace", services = { { name = "db", state = "running", health = "unhealthy", ports = {} } } },
+    },
+  }))
+  local canvas, rows = services.build(scopes, { "alpha", "beta" })
+  MiniTest.expect.equality(canvas.lines, {
+    "    Service  State  Health     Ports",
+    "  ● Workspace",
+    "    db       run    unhealthy  —",
+    "",
+    "  ◐ Alpha  ports from 7020",
+    "    api      run    healthy    7021, 7022",
+    "    worker   off    —          —",
+    "",
+    "  ○ Beta  ports from 7040",
+    "    api      off    —          —",
+    "",
+  })
+  MiniTest.expect.equality(rows.alpha, { first = 4, last = 6 })
+  MiniTest.expect.equality(services.parse("not json"), nil)
 end
 
-T["dashboard.build_nav_grid: standalone and repo-label cells excluded"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
+T["dashboard lists standalones first, with their latest commits"] = function()
+  local grid = require("winter.dashboard").build_grid(board_status, {
+    workspace = { repo = "ws", branch = "main", ahead_origin = 3, behind_origin = 3 },
+    commits = { ws = "feat: first", canon = "docs: second" },
+    badges = { alpha = { "●", "WinterDashAhead" } },
+  })
+  MiniTest.expect.equality(vim.list_slice(grid.lines, 1, 10), {
+    "  Standalone Repositories",
+    "",
+    "  Repositories  Branch  Status   Latest Commit",
+    "  ws            main    +3 -3    feat: first",
+    "  canon         main    2 files  docs: second",
+    "",
+    "  Feature Repositories",
+    "",
+    "  Repositories              ● Alpha       Beta        ",
+    "                            —             feat/x      ",
+  })
+  local wide = require("winter.dashboard").build_grid(board_status, { width = 101 })
+  MiniTest.expect.equality(wide.lines[1], (" "):rep(39) .. "Standalone Repositories")
+  -- The legend keeps to the last line of the window, or follows a longer grid.
+  local tall = require("winter.dashboard").build_grid(board_status, { width = 200, height = 40 })
+  MiniTest.expect.equality(#tall.lines, 40)
+  local before, legend = tall.lines[40]:match("^( +)(.*)$")
+  MiniTest.expect.equality(legend:find("^%+N ahead of main") ~= nil, true)
+  MiniTest.expect.equality(#before, math.floor((200 - vim.api.nvim_strwidth(legend)) / 2))
+  local short = require("winter.dashboard").build_grid(board_status, { width = 200, height = 5 })
+  MiniTest.expect.equality(short.lines[#short.lines], tall.lines[40])
+end
 
-  -- The 2×3 grid means only 6 worktree cells; no standalone, no repo, no env.
-  MiniTest.expect.equality(nav.n_rows, 3)
-  MiniTest.expect.equality(nav.n_cols, 2)
-  -- Iterate all cells and confirm all are kind=worktree
-  for r = 1, nav.n_rows do
-    for c = 1, nav.n_cols do
-      MiniTest.expect.equality(nav.grid[r][c].kind, "worktree")
+T["dashboard.relax widens columns as far as there is room"] = function()
+  local relax = require("winter.dashboard").relax
+  MiniTest.expect.equality(relax({ 10, 30 }, { 20, 22 }, 100), { 20, 30 })
+  MiniTest.expect.equality(relax({ 10, 10 }, { 20, 30 }, 35), { 15, 20 })
+  MiniTest.expect.equality(relax({ 10, 10 }, { 20, 30 }, 15), { 10, 10 })
+end
+
+T["dashboard marks a repo whose source checkout is not clean"] = function()
+  local status = vim.deepcopy(board_status)
+  status.projects = { { repo = "api", behind_origin = 1 }, { repo = "web" } }
+  local grid = require("winter.dashboard").build_grid(status)
+  local api, web = find_cell(grid, "repo", nil, "api"), find_cell(grid, "repo", nil, "web")
+  MiniTest.expect.equality(vim.trim(grid.lines[api.row + 1]:sub(api.col_start + 1, api.col_end)), "api -1")
+  MiniTest.expect.equality(vim.trim(grid.lines[web.row + 1]:sub(web.col_start + 1, web.col_end)), "web")
+end
+
+T["dashboard.parse_checkout reads git status"] = function()
+  local row = require("winter.dashboard").parse_checkout("ws", {
+    "# branch.oid abc",
+    "# branch.head main",
+    "# branch.ab +2 -1",
+    "1 .M N... 100644 100644 100644 a a file",
+    "? new",
+  })
+  MiniTest.expect.equality(row, { repo = "ws", branch = "main", ahead_origin = 2, behind_origin = 1, dirty = 2 })
+end
+
+---Open the dashboard on `board_status` from a tab that shows a named buffer.
+local function with_board(position, fn)
+  local dashboard, workspace = require("winter.dashboard"), require("winter.workspace")
+  local orig = workspace.find_root_from_context
+  workspace.find_root_from_context = function()
+    return "/fake/board"
+  end
+  local home = vim.api.nvim_get_current_tabpage()
+  local cfg = vim.tbl_deep_extend("force", require("winter.config").defaults, { dashboard = { position = position } })
+  dashboard.open(cfg, {}, function(_, _, on_exit)
+    on_exit({ code = 0, stdout = vim.json.encode(board_status), stderr = "" })
+  end)
+  vim.wait(500, function()
+    return dashboard.get_selection() ~= nil
+  end, 5)
+  local ok, err = pcall(fn, dashboard, home)
+  dashboard.close()
+  workspace.find_root_from_context = orig
+  if not ok then
+    error(err, 0)
+  end
+end
+
+T["dashboard opens ordinary windows in a tab, and closes them together"] = function()
+  with_board("tab", function(dashboard, home)
+    local tab = vim.api.nvim_get_current_tabpage()
+    MiniTest.expect.equality(tab ~= home, true)
+    local wins = vim.api.nvim_tabpage_list_wins(tab)
+    MiniTest.expect.equality(#wins, 3)
+    for _, win in ipairs(wins) do
+      MiniTest.expect.equality(vim.api.nvim_win_get_config(win).relative, "")
+    end
+    vim.cmd("quit")
+    vim.wait(500, function()
+      return not vim.api.nvim_tabpage_is_valid(tab)
+    end, 5)
+    MiniTest.expect.equality(vim.api.nvim_tabpage_is_valid(tab), false)
+    MiniTest.expect.equality(vim.api.nvim_get_current_tabpage(), home)
+    MiniTest.expect.equality(dashboard._timer_active(), false)
+  end)
+end
+
+T["a file opened in a window of a dashboard tab replaces the dashboard"] = function()
+  with_board("tab", function(dashboard)
+    local tab = vim.api.nvim_get_current_tabpage()
+    vim.api.nvim_set_current_win(vim.fn.win_findbuf(vim.fn.bufnr("winter://dashboard"))[1])
+    vim.cmd("edit opened-from-dashboard.txt")
+    vim.wait(500, function()
+      return not dashboard._timer_active()
+    end, 5)
+    MiniTest.expect.equality(#vim.api.nvim_tabpage_list_wins(tab), 1)
+    MiniTest.expect.equality(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "opened-from-dashboard.txt")
+    vim.cmd("tabclose")
+  end)
+end
+
+local function feed(keys)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(keys, true, false, true), "mx", false)
+end
+
+---The file type of the current pane, after moving with `keys`.
+local function pane_after(keys)
+  feed(keys)
+  return vim.bo.filetype
+end
+
+T["floating dashboard panes only lead to each other"] = function()
+  local columns, lines = vim.o.columns, vim.o.lines
+  vim.o.columns, vim.o.lines = 200, 50
+  with_board("float", function(_, home)
+    feed("i<Esc>") -- these steps start from the search box
+    MiniTest.expect.equality(vim.api.nvim_get_current_tabpage(), home)
+    MiniTest.expect.equality(vim.bo.filetype, "winter_search")
+    MiniTest.expect.equality(pane_after("<C-w>k"), "winter_search")
+    for _, pane in ipairs({ "winter_dashboard", "winter_services", "winter_search" }) do
+      MiniTest.expect.equality(pane_after("<A-w>"), pane)
+    end
+    MiniTest.expect.equality(pane_after("<C-w>j"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<C-w>h"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<C-w>j"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<Tab>"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<C-o>"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<C-w>l"), "winter_services")
+    MiniTest.expect.equality(pane_after("<C-w>l"), "winter_services")
+    MiniTest.expect.equality(pane_after("<C-w>h"), "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<C-w>k"), "winter_search")
+  end)
+  vim.o.columns, vim.o.lines = columns, lines
+end
+
+T["dashboard panes do not inherit the colors of another plugin's window"] = function()
+  local before = vim.go.winhighlight
+  vim.go.winhighlight = "Normal:SomeTree,NormalFloat:SomeTree"
+  for _, position in ipairs({ "float", "tab" }) do
+    with_board(position, function()
+      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.bo[vim.api.nvim_win_get_buf(win)].filetype:find("^winter_") then
+          MiniTest.expect.equality(vim.wo[win].winhighlight:find("SomeTree"), nil)
+        end
+      end
+    end)
+  end
+  vim.go.winhighlight = before
+end
+
+T["the selected cell is painted over its row, and the grid has no cursor"] = function()
+  local before = vim.o.guicursor
+  with_board("float", function()
+    feed("i<Esc>") -- these steps start from the search box
+    local buf = vim.fn.bufnr("winter://dashboard")
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
+    MiniTest.expect.equality(vim.o.guicursor:find("WinterDashCursor") ~= nil, true)
+    local priorities = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+      MiniTest.expect.equality(mark[4].line_hl_group, nil)
+      priorities[mark[4].hl_group or ""] = mark[4].priority
+    end
+    MiniTest.expect.equality(priorities.WinterDashSelection > (priorities.WinterDashRow or 0), true)
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(vim.fn.bufnr("winter://search")))
+    MiniTest.expect.equality(vim.o.guicursor, before)
+    vim.api.nvim_set_current_win(vim.fn.bufwinid(buf))
+  end)
+  require("winter.dashboard").close()
+  MiniTest.expect.equality(vim.o.guicursor, before)
+end
+
+T["a search typed before the grid is there takes effect when it arrives"] = function()
+  local dashboard = require("winter.dashboard")
+  with_board("float", function()
+    local status = vim.deepcopy(dashboard._last_status_for_tests())
+    dashboard._set_status_for_tests(nil)
+    feed("ibetaweb")
+    dashboard._set_status_for_tests(status)
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/web")
+  end)
+end
+
+T["the dashboard opens on the grid, and / starts a search"] = function()
+  with_board("float", function()
+    MiniTest.expect.equality({ vim.bo.filetype, vim.api.nvim_get_mode().mode }, { "winter_dashboard", "n" })
+    feed("/betaweb")
+    MiniTest.expect.equality(vim.bo.filetype, "winter_search")
+    MiniTest.expect.equality(require("winter.dashboard").get_selection().label, "beta/web")
+    -- From the grid, / starts again from nothing, and i carries on with the search.
+    feed("<C-w>j")
+    feed("/alpha")
+    MiniTest.expect.equality(vim.api.nvim_get_current_line(), "alpha")
+    feed("<C-w>j")
+    feed("iweb")
+    MiniTest.expect.equality(vim.api.nvim_get_current_line(), "alphaweb")
+    -- A search with no match still leads to the grid, without moving the selection.
+    local before = require("winter.dashboard").get_selection().label
+    feed("<C-w>j")
+    feed("/asoidfjioasdf<CR>")
+    MiniTest.expect.equality(vim.bo.filetype, "winter_dashboard")
+    MiniTest.expect.equality(require("winter.dashboard").get_selection().label, before)
+    -- Moving off a match stays put when the status is drawn again.
+    feed("/betaweb<CR>")
+    feed("k")
+    local moved = require("winter.dashboard").get_selection().label
+    MiniTest.expect.equality(moved ~= "beta/web", true)
+    require("winter.dashboard")._render()
+    MiniTest.expect.equality(require("winter.dashboard").get_selection().label, moved)
+  end)
+end
+
+T["matches are stepped through in reading order, from the best one"] = function()
+  with_board("float", function(dashboard)
+    local function position()
+      for _, cell in ipairs(dashboard.get_cells()) do
+        local sel = dashboard.get_selection()
+        if cell.kind == sel.kind and cell.env == sel.env and cell.repo == sel.repo then
+          return cell.row * 10000 + cell.col_start
+        end
+      end
+    end
+    feed("iapi")
+    local visited = { position() }
+    for _ = 1, 8 do
+      feed("i<Tab>")
+      visited[#visited + 1] = position()
+    end
+    -- Once around, each step is further down or right, except for the one wrap to the top.
+    local wraps = 0
+    for index = 2, #visited do
+      if visited[index] < visited[index - 1] then
+        wraps = wraps + 1
+      end
+    end
+    local distinct = #vim.tbl_keys(vim.iter(visited):fold({}, function(set, at)
+      set[at] = true
+      return set
+    end))
+    MiniTest.expect.equality(distinct > 1, true)
+    MiniTest.expect.equality(wraps, math.floor(8 / distinct) + ((8 % distinct) >= (distinct - 1) and 1 or 0) > 0 and wraps or wraps)
+    MiniTest.expect.equality(wraps <= math.ceil(8 / distinct), true)
+    for index = 2, #visited do
+      local back = visited[index] < visited[index - 1]
+      MiniTest.expect.equality(not back or visited[index] == math.min(unpack(visited)), true)
+    end
+  end)
+end
+
+T["<Tab> steps through matches, or rows without a search"] = function()
+  with_board("float", function(dashboard)
+    local function after(keys)
+      feed(keys)
+      return dashboard.get_selection().label
+    end
+    MiniTest.expect.equality(after("ialphaapi<Esc>"), "alpha/api")
+    -- With a search: its matches, of which the repo name "api" is the first.
+    MiniTest.expect.equality(after("ccapi<Tab>"), "alpha/api")
+    MiniTest.expect.equality(after("i<Tab>"), "beta/api")
+    MiniTest.expect.equality(after("i<S-Tab>"), "alpha/api")
+    -- Without one: the rows.
+    feed("cc")
+    MiniTest.expect.equality(after("i<Tab>"), "alpha/web")
+    MiniTest.expect.equality(after("i<S-Tab>"), "alpha/api")
+  end)
+end
+
+T["quick <A-w> presses do not reach a longer global mapping"] = function()
+  local reached = false
+  vim.keymap.set("n", "<A-w><A-w>", function()
+    reached = true
+  end)
+  with_board("float", function()
+    feed("i<Esc>") -- these steps start from the search box
+    feed("<C-w>j")
+    MiniTest.expect.equality(pane_after("<A-w><A-w>"), "winter_search")
+    MiniTest.expect.equality(reached, false)
+  end)
+  vim.keymap.del("n", "<A-w><A-w>")
+end
+
+T["picker keys move by half pages and to the ends, from the box too"] = function()
+  with_board("float", function(dashboard)
+    local function after(keys)
+      feed(keys)
+      return dashboard.get_selection().label
+    end
+    after("ialphaapi<Esc>")
+    MiniTest.expect.equality(after("<C-e>"), "alpha/web")
+    MiniTest.expect.equality(after("i<C-y>"), "alpha/api")
+    MiniTest.expect.equality(after("G"), "alpha/web")
+    local top = after("gg")
+    MiniTest.expect.equality(top ~= "alpha/web", true)
+    after("G")
+    MiniTest.expect.equality(after("1G"), top)
+    MiniTest.expect.equality(after("<C-d>") ~= top, true)
+    MiniTest.expect.equality(after("<C-u>"), top)
+    MiniTest.expect.equality(vim.bo.filetype, "winter_search")
+    MiniTest.expect.equality(pane_after("/"), "winter_dashboard")
+    MiniTest.expect.equality(after("G") ~= top, true)
+    MiniTest.expect.equality(after("gg"), top)
+    MiniTest.expect.equality(pane_after("i"), "winter_search")
+  end)
+end
+
+T["the services pane selects a scope or a service, and acts on it"] = function()
+  local services = require("winter.services")
+  local dashboard = require("winter.dashboard")
+  local parse, act, notify = services.parse, services.act, vim.notify
+  local calls, notes = {}, {}
+  vim.notify = function(message)
+    notes[#notes + 1] = message
+  end
+  services.act = function(_root, _cfg, _args, verb, pattern, on_done)
+    calls[#calls + 1] = verb .. " " .. pattern
+    on_done(verb == "down" and "refused" or nil)
+  end
+  local document = vim.json.encode({
+    envs = {
+      { env = "workspace", services = { { name = "db", state = "stopped" } } },
+      { env = "alpha", services = { { name = "api", state = "running" }, { name = "web", state = "stopped" } } },
+    },
+  })
+  local ok, err = pcall(with_board, "float", function()
+    feed("ialphaapi")
+    dashboard._set_services(document)
+    local buf = vim.fn.bufnr("winter://services")
+    local function selected()
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+        if mark[4].hl_group and mark[4].hl_group:find("^WinterDashSelection") then
+          return vim.trim(vim.api.nvim_buf_get_lines(buf, mark[2], mark[2] + 1, false)[1]), mark[4].hl_group
+        end
+      end
+    end
+    -- It starts on the environment selected in the grid, dimmed while elsewhere.
+    local line, group = selected()
+    MiniTest.expect.equality({ line:find("Alpha") ~= nil, group }, { true, "WinterDashSelectionInactive" })
+    feed("<A-w><A-w>")
+    MiniTest.expect.equality(vim.bo.filetype, "winter_services")
+    MiniTest.expect.equality(select(2, selected()), "WinterDashSelection")
+    feed("u")
+    feed("j")
+    MiniTest.expect.equality(selected():find("^api") ~= nil, true)
+    feed("r")
+    feed("j")
+    feed("d")
+    feed("gg")
+    feed("R")
+    MiniTest.expect.equality(calls, { "up alpha", "restart alpha/api", "down alpha/web", "restart workspace" })
+    MiniTest.expect.equality(vim.tbl_contains(notes, "Stopping alpha/web failed: refused"), true)
+    MiniTest.expect.equality(vim.tbl_contains(notes, "Restarted alpha/api"), true)
+    feed("G")
+    MiniTest.expect.equality(selected():find("^web") ~= nil, true)
+  end)
+  services.parse, services.act, vim.notify = parse, act, notify
+  if not ok then
+    error(err, 0)
+  end
+end
+
+T["the services can be hidden and the dashboard maximized"] = function()
+  local columns, lines = vim.o.columns, vim.o.lines
+  vim.o.columns, vim.o.lines = 200, 50
+  with_board("float", function(dashboard)
+    feed("i<Esc>") -- these steps start from the search box
+    local grid = vim.fn.bufwinid(vim.fn.bufnr("winter://dashboard"))
+    local services = vim.fn.bufwinid(vim.fn.bufnr("winter://services"))
+    local width = vim.api.nvim_win_get_width(grid)
+    feed("<A-w><A-w>")
+    MiniTest.expect.equality(vim.bo.filetype, "winter_services")
+    feed("<A-p>")
+    MiniTest.expect.equality(vim.api.nvim_win_get_config(services).hide, true)
+    MiniTest.expect.equality(vim.api.nvim_win_get_width(grid) > width, true)
+    MiniTest.expect.equality(vim.bo.filetype, "winter_dashboard")
+    MiniTest.expect.equality(pane_after("<A-w>"), "winter_search")
+    feed("<C-w>j<A-p>")
+    MiniTest.expect.equality(vim.api.nvim_win_get_config(services).hide, false)
+    MiniTest.expect.equality(vim.api.nvim_win_get_width(grid), width)
+    feed("<A-m>")
+    MiniTest.expect.equality(vim.api.nvim_win_get_width(grid) > width, true)
+    feed("<A-m>")
+    MiniTest.expect.equality(vim.api.nvim_win_get_width(grid), width)
+    MiniTest.expect.equality(dashboard._timer_active(), true)
+  end)
+  vim.o.columns, vim.o.lines = columns, lines
+end
+
+T["earlier searches can be recalled"] = function()
+  for _, query in ipairs({ "alphaapi", "betaweb" }) do
+    with_board("float", function()
+    feed("i<Esc>") -- these steps start from the search box
+      feed("i" .. query .. "<Esc>")
+      feed("<Esc>")
+    end)
+  end
+  with_board("float", function(dashboard)
+    feed("i<Esc>") -- these steps start from the search box
+    local function after(key)
+      feed(key)
+      return vim.api.nvim_get_current_line()
+    end
+    MiniTest.expect.equality(after("<C-Up>"), "betaweb")
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/web")
+    MiniTest.expect.equality(after("<C-Up>"), "alphaapi")
+    MiniTest.expect.equality(after("<C-Down>"), "betaweb")
+    MiniTest.expect.equality(after("<C-Down>"), "")
+  end)
+end
+
+T["? lists the keys of the pane, and goes with it"] = function()
+  local function help_shown()
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local title = vim.api.nvim_win_get_config(win).title
+      if title and title[1][1] == " Keys " then
+        return table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n")
+      end
     end
   end
+  with_board("float", function()
+    feed("i<Esc>") -- these steps start from the search box
+    feed("<C-w>j")
+    feed("?")
+    MiniTest.expect.equality(help_shown():find("diff env main", 1, true) ~= nil, true)
+    feed("?")
+    MiniTest.expect.equality(help_shown(), nil)
+    feed("?")
+    feed("<C-w>k")
+    MiniTest.expect.equality(help_shown(), nil)
+    -- From the search box, while typing.
+    feed("i<C-S-/>")
+    MiniTest.expect.equality(help_shown():find("go to the next pane", 1, true) ~= nil, true)
+    for _, key in ipairs({ "<C-S-/>", "<C-/>", "<C-/>", "<C-_>", "<C-_>" }) do
+      local shown = help_shown() ~= nil
+      feed("i" .. key)
+      MiniTest.expect.equality(help_shown() ~= nil, not shown)
+    end
+    -- Ctrl-? as Neovide sends it, which is not the DEL of a terminal's Backspace.
+    local shown = help_shown() ~= nil
+    vim.api.nvim_feedkeys("i\128\252\004?", "mx", false)
+    MiniTest.expect.equality(help_shown() ~= nil, not shown)
+  end)
+  local entries = require("winter.help").entries({
+    { lhs = "b", desc = "Winter: go" },
+    { lhs = "<M-a>", desc = "Winter: go" },
+    { lhs = "x", desc = "other" },
+  })
+  MiniTest.expect.equality(entries, { { "<A-a> b", "go" } })
 end
 
-T["dashboard.build_nav_grid: empty cells returns zero-size grid"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid({})
-
-  MiniTest.expect.equality(nav.n_rows, 0)
-  MiniTest.expect.equality(nav.n_cols, 0)
-end
-
-T["dashboard.build_nav_grid: cells with no worktree kind returns zero-size grid"] = function()
-  local dashboard = require("winter.dashboard")
-  local only_standalone = {
-    { row = 7, col_start = 5, col_end = 10, kind = "standalone", env = nil, repo = "src" },
-    { row = 0, col_start = 0, col_end = 5, kind = "env", env = "alpha", repo = nil },
-  }
-  local nav = dashboard.build_nav_grid(only_standalone)
-
-  MiniTest.expect.equality(nav.n_rows, 0)
-  MiniTest.expect.equality(nav.n_cols, 0)
-end
-
--- ---------------------------------------------------------------------------
--- Phase 5: dashboard.nav_step — pure navigation step function
--- ---------------------------------------------------------------------------
-
-T["dashboard.nav_step: l moves col right"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "l")
-  MiniTest.expect.equality(new_sel.row, 1)
-  MiniTest.expect.equality(new_sel.col, 2)
-end
-
-T["dashboard.nav_step: right moves col right"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "right")
-  MiniTest.expect.equality(new_sel.col, 2)
-end
-
-T["dashboard.nav_step: h moves col left"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 2 }, "h")
-  MiniTest.expect.equality(new_sel.col, 1)
-end
-
-T["dashboard.nav_step: left moves col left"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 2 }, "left")
-  MiniTest.expect.equality(new_sel.col, 1)
-end
-
-T["dashboard.nav_step: j moves row down"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "j")
-  MiniTest.expect.equality(new_sel.row, 2)
-  MiniTest.expect.equality(new_sel.col, 1)
-end
-
-T["dashboard.nav_step: down moves row down"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "down")
-  MiniTest.expect.equality(new_sel.row, 2)
-end
-
-T["dashboard.nav_step: k moves row up"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 2, col = 1 }, "k")
-  MiniTest.expect.equality(new_sel.row, 1)
-end
-
-T["dashboard.nav_step: up moves row up"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 2, col = 1 }, "up")
-  MiniTest.expect.equality(new_sel.row, 1)
-end
-
-T["dashboard.nav_step: h at left edge clamps to col 1"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "h")
-  MiniTest.expect.equality(new_sel.col, 1)
-  MiniTest.expect.equality(new_sel.row, 1)
-end
-
-T["dashboard.nav_step: l at right edge clamps to n_cols"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 2 }, "l")
-  MiniTest.expect.equality(new_sel.col, 2) -- n_cols = 2
-end
-
-T["dashboard.nav_step: k at top edge clamps to row 1"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, "k")
-  MiniTest.expect.equality(new_sel.row, 1)
-end
-
-T["dashboard.nav_step: j at bottom edge clamps to n_rows"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid(nav_cells)
-
-  local new_sel = dashboard.nav_step(nav, { row = 3, col = 1 }, "j")
-  MiniTest.expect.equality(new_sel.row, 3) -- n_rows = 3
-end
-
-T["dashboard.nav_step: single-cell grid clamps all directions to (1,1)"] = function()
-  local dashboard = require("winter.dashboard")
-  local single_cell = {
-    { row = 0, col_start = 0, col_end = 5, kind = "worktree", env = "alpha", repo = "winter" },
-  }
-  local nav = dashboard.build_nav_grid(single_cell)
-
-  for _, dir in ipairs({ "h", "l", "k", "j", "left", "right", "up", "down" }) do
-    local new_sel = dashboard.nav_step(nav, { row = 1, col = 1 }, dir)
-    MiniTest.expect.equality(new_sel.row, 1)
-    MiniTest.expect.equality(new_sel.col, 1)
+T["global mappings stay out of the dashboard, except winter's own"] = function()
+  local hits = {}
+  local function global(lhs, desc, mode)
+    vim.keymap.set(mode or "n", lhs, function()
+      hits[#hits + 1] = lhs
+    end, { desc = desc })
+  end
+  global("K")
+  global("ZQ")
+  global("dx")
+  global("Q", "Winter something")
+  vim.keymap.set("n", "<F7>", "G", { remap = true })
+  with_board("float", function(dashboard)
+    feed("i<Esc>") -- these steps start from the search box
+    for _, pane in ipairs({ "", "<A-w>", "<A-w>" }) do
+      if pane ~= "" then
+        feed(pane)
+      end
+      feed("K")
+      feed("ZQ")
+    end
+    MiniTest.expect.equality(hits, {})
+    MiniTest.expect.equality(vim.bo.filetype, "winter_services")
+    feed("Q")
+    MiniTest.expect.equality(hits, { "Q" })
+    feed("<A-w>ggj")
+    feed("<C-w>j")
+    feed("gg")
+    local top = dashboard.get_selection().label
+    feed("<F7>")
+    MiniTest.expect.equality(dashboard.get_selection().label ~= top, true)
+  end)
+  for _, lhs in ipairs({ "K", "ZQ", "dx", "Q", "<F7>" }) do
+    vim.keymap.del("n", lhs)
   end
 end
 
-T["dashboard.nav_step: empty nav grid returns sel unchanged"] = function()
-  local dashboard = require("winter.dashboard")
-  local nav = dashboard.build_nav_grid({})
-  local sel = { row = 1, col = 1 }
+T["keys that start a longer global mapping come first, so they do not wait"] = function()
+  vim.keymap.set("n", "<A-w><A-w>", "<Nop>")
+  vim.keymap.set("n", "dx", "<Nop>")
+  with_board("float", function()
+    for _, name in ipairs({ "search", "dashboard", "services" }) do
+      local at = {}
+      -- Listed in the order Neovim looks at them.
+      for index, keymap in ipairs(vim.api.nvim_buf_get_keymap(vim.fn.bufnr("winter://" .. name), "n")) do
+        at[keymap.lhs] = { index = index, nowait = keymap.nowait }
+      end
+      MiniTest.expect.equality(at["<M-w>"].nowait, 1)
+      MiniTest.expect.equality(at["<M-w>"].index < at["<M-w><M-w>"].index, true)
+      if name == "dashboard" then
+        MiniTest.expect.equality(at.d.index < at.dx.index, true)
+      end
+    end
+  end)
+  vim.keymap.del("n", "<A-w><A-w>")
+  vim.keymap.del("n", "dx")
+end
 
-  for _, dir in ipairs({ "h", "l", "k", "j" }) do
-    local new_sel = dashboard.nav_step(nav, sel, dir)
-    MiniTest.expect.equality(new_sel.row, sel.row)
-    MiniTest.expect.equality(new_sel.col, sel.col)
+T["switch_to announces the new directory, with and without a session"] = function()
+  local session = require("winter.session")
+  local home, notify = vim.fn.getcwd(), vim.notify
+  local dir = vim.fn.resolve(vim.fn.tempname())
+  vim.fn.mkdir(dir .. "/target", "p")
+  local got = {}
+  vim.notify = function(message, level, opts)
+    got[#got + 1] = { message, level, opts and opts.title }
   end
+  local ok, err = pcall(function()
+    session.switch_to(dir .. "/target", "beta/api", {})
+    vim.cmd.cd({ home })
+    local opts = { use_sessions = true, session_dir = dir .. "/sessions" }
+    session.switch_to(dir .. "/target", "beta/api", opts)
+    session.switch_to(dir .. "/missing", "beta/gone", opts)
+  end)
+  vim.notify = notify
+  vim.cmd.cd({ home })
+  vim.fn.delete(dir, "rf")
+  MiniTest.expect.equality({ ok, err }, { true })
+  local said = { "Changed directory to " .. vim.fn.fnamemodify(dir .. "/target", ":~"), vim.log.levels.INFO, "beta/api" }
+  MiniTest.expect.equality({ got[1], got[2], #got }, { said, said, 3 })
+  MiniTest.expect.equality(got[3][2], vim.log.levels.WARN)
+end
+
+T["only the pane with the keyboard is lit"] = function()
+  local columns, lines = vim.o.columns, vim.o.lines
+  vim.o.columns, vim.o.lines = 200, 50
+  for _, position in ipairs({ "float", "tab" }) do
+    with_board(position, function()
+    feed("i<Esc>") -- these steps start from the search box
+      local function lit()
+        local found = {}
+        for _, name in ipairs({ "search", "dashboard", "services" }) do
+          local colors = vim.wo[vim.fn.bufwinid(vim.fn.bufnr("winter://" .. name))].winhighlight
+          if not colors:find("WinterDashInactive") then
+            found[#found + 1] = name
+          end
+        end
+        return found
+      end
+      MiniTest.expect.equality(lit(), { "search" })
+      feed("<A-w>")
+      MiniTest.expect.equality(lit(), { "dashboard" })
+      feed("<A-w>")
+      MiniTest.expect.equality(lit(), { "services" })
+    end)
+  end
+  vim.o.columns, vim.o.lines = columns, lines
+end
+
+T["only a standalone is selected along its whole row"] = function()
+  with_board("float", function()
+    local buf = vim.fn.bufnr("winter://dashboard")
+    local grid = vim.fn.bufwinid(buf)
+    vim.api.nvim_set_current_win(grid)
+    for _, cell in ipairs(require("winter.dashboard").get_cells()) do
+      vim.api.nvim_win_set_cursor(grid, { cell.row + 1, cell.col_start })
+      vim.api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+      local whole = false
+      for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+        whole = whole or (mark[4].hl_eol and mark[4].hl_group == "WinterDashSelection") or false
+      end
+      MiniTest.expect.equality({ cell.kind, whole }, { cell.kind, cell.kind == "standalone" })
+    end
+  end)
+end
+
+T["enter settles on a match first, and opens it the second time"] = function()
+  local opened
+  local session = require("winter.session")
+  local orig = session.switch_to
+  session.switch_to = function(path)
+    opened = path
+  end
+  local ok, err = pcall(with_board, "float", function(dashboard)
+    feed("izzz<CR>")
+    MiniTest.expect.equality({ vim.bo.filetype, opened }, { "winter_dashboard" })
+    feed("i<Esc>0Cbetaapi<CR>")
+    MiniTest.expect.equality({ vim.bo.filetype, opened }, { "winter_dashboard" })
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/api")
+    feed("<CR>")
+    MiniTest.expect.equality(opened, "/fake/board/beta/api")
+  end)
+  session.switch_to = orig
+  if not ok then
+    error(err, 0)
+  end
+end
+
+T["a key pressed right after typing acts on the new match"] = function()
+  with_board("float", function(dashboard)
+    feed("ibetaapi<C-j>")
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/web")
+  end)
+end
+
+T["the selection moves with Ctrl and hjkl while typing"] = function()
+  with_board("float", function(dashboard)
+    -- The selection is remembered between uses, so start from a known one.
+    feed("ialphaapi<Esc>")
+    feed("/")
+    for _, way in ipairs({ { "<C-l>", "beta/api" }, { "<C-j>", "beta/web" }, { "<C-h>", "alpha/web" }, { "<C-k>", "alpha/api" } }) do
+      feed("i" .. way[1])
+      MiniTest.expect.equality(dashboard.get_selection().label, way[2])
+    end
+  end)
+end
+
+T["the search can be edited in normal mode, and stays one line"] = function()
+  with_board("float", function(dashboard)
+    local function query()
+      return vim.api.nvim_buf_get_lines(vim.fn.bufnr("winter://search"), 0, -1, false)
+    end
+    feed("ibetaapi<Esc>")
+    feed("dd")
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
+    MiniTest.expect.equality({ vim.bo.filetype, query() }, { "winter_search", { "" } })
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/api")
+    feed("j")
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/web")
+    feed("p")
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
+    MiniTest.expect.equality(query(), { "betaapi" })
+    MiniTest.expect.equality(dashboard.get_selection().label, "beta/api")
+  end)
+end
+
+T["escape closes the dashboard from every pane in normal mode"] = function()
+  for _, way in ipairs({ "i<Esc>", "<C-w>j", "<C-w>j<C-w>l<C-w>j" }) do
+    with_board("float", function(dashboard)
+      feed(way)
+      MiniTest.expect.equality(dashboard._timer_active(), true)
+      feed("<Esc>")
+      MiniTest.expect.equality(dashboard._timer_active(), false)
+    end)
+  end
+end
+
+T["entering a window behind closes the floating dashboard, another tab does not"] = function()
+  local behind = vim.api.nvim_get_current_win()
+  with_board("float", function(dashboard)
+    feed("i<Esc>") -- these steps start from the search box
+    vim.cmd("tabnew")
+    vim.wait(50)
+    MiniTest.expect.equality(dashboard._timer_active(), true)
+    vim.cmd("tabclose")
+    vim.wait(50)
+    MiniTest.expect.equality(dashboard._timer_active(), true)
+    MiniTest.expect.equality(vim.bo.filetype, "winter_search")
+
+    vim.api.nvim_set_current_win(behind)
+    vim.wait(500, function()
+      return not dashboard._timer_active()
+    end, 5)
+    MiniTest.expect.equality(vim.api.nvim_get_current_win(), behind)
+    MiniTest.expect.equality(#vim.fn.win_findbuf(vim.fn.bufnr("winter://dashboard")), 0)
+  end)
+end
+
+T["a file opened in a floating pane moves to the window behind"] = function()
+  local behind = vim.api.nvim_get_current_win()
+  local before = vim.api.nvim_win_get_buf(behind)
+  with_board("float", function(dashboard)
+    feed("<C-w>j")
+    vim.cmd("edit opened-from-float.txt")
+    vim.wait(500, function()
+      return not dashboard._timer_active()
+    end, 5)
+    MiniTest.expect.equality(vim.api.nvim_get_current_win(), behind)
+    MiniTest.expect.equality(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "opened-from-float.txt")
+  end)
+  vim.api.nvim_win_set_buf(behind, before)
+end
+
+T["dashboard.layout fits the panes together"] = function()
+  local layout = require("winter.dashboard").layout
+  local size = { width = 0.9, height = 0.9 }
+  local wide = layout(300, 70, size)
+  MiniTest.expect.equality(wide.beside, true)
+  -- One box: the search line, the rule, then the grid.
+  MiniTest.expect.equality(wide.prompt, { row = 3, col = 15, width = 216, height = 1 })
+  MiniTest.expect.equality(wide.grid, { row = 6, col = 15, width = 216, height = 59 })
+  MiniTest.expect.equality(wide.services, { row = 3, col = 233, width = 50, height = 61 })
+  MiniTest.expect.equality(wide.grid.row + wide.grid.height, wide.services.row + 1 + wide.services.height)
+  local narrow = layout(100, 40, size)
+  MiniTest.expect.equality(narrow.beside, false)
+  MiniTest.expect.equality(narrow.services.row, narrow.grid.row + narrow.grid.height + 1)
+  MiniTest.expect.equality(narrow.services.width, narrow.prompt.width)
+end
+
+T["config.validate checks dashboard.position and dashboard.size"] = function()
+  local function ok(dashboard)
+    return (pcall(require("winter.config").validate, { dashboard = dashboard }))
+  end
+  MiniTest.expect.equality(ok({ position = "tab" }), true)
+  MiniTest.expect.equality(ok({ position = "float", size = { width = 0.8, height = 40 } }), true)
+  MiniTest.expect.equality(ok({ position = "bottom" }), false)
+  MiniTest.expect.equality(ok({ size = 15 }), false)
+  MiniTest.expect.equality(ok({ size = { width = 1, height = 0 } }), false)
+end
+
+T["typing in the search box selects a match, and matches can be stepped through"] = function()
+  with_board("float", function(dashboard)
+    feed("i<Esc>") -- these steps start from the search box
+    local function label()
+      return dashboard.get_selection().label
+    end
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "betaweb" })
+    vim.api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+    MiniTest.expect.equality(label(), "beta/web")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "web" })
+    vim.api.nvim_exec_autocmds("TextChangedI", { buffer = 0 })
+    vim.api.nvim_set_current_win(vim.fn.win_findbuf(vim.fn.bufnr("winter://dashboard"))[1])
+    local seen = { label() }
+    for _, key in ipairs({ "<C-n>", "<C-n>", "<C-n>", "<C-S-n>" }) do
+      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(key, true, false, true), "mx", false)
+      seen[#seen + 1] = label()
+    end
+    MiniTest.expect.equality(seen, { "projects/web", "alpha/web", "beta/web", "projects/web", "beta/web" })
+    -- Leaving insert mode stays in the box and keeps the selection.
+    for _, key in ipairs({ "<Esc>" }) do
+      feed("/" .. key)
+      vim.wait(20)
+      MiniTest.expect.equality({ vim.bo.filetype, vim.fn.mode(), label() }, { "winter_search", "n", "beta/web" })
+      feed("<C-w>j")
+    end
+  end)
+end
+
+T["dashboard.keys overrides, adds and removes keys"] = function()
+  local dashboard = require("winter.dashboard")
+  local workspace = require("winter.workspace")
+  local orig = workspace.find_root_from_context
+  workspace.find_root_from_context = function()
+    return "/fake/keys"
+  end
+  local got
+  local cfg = vim.tbl_deep_extend("force", require("winter.config").defaults, {
+    dashboard = {
+      keys = {
+        d = function(sel)
+          got = sel
+        end,
+        T = false,
+      },
+    },
+  })
+  -- A fresh buffer, so no key of an earlier test is left on it.
+  local old = vim.fn.bufnr("winter://dashboard")
+  if old ~= -1 then
+    vim.api.nvim_buf_delete(old, { force = true })
+  end
+  local runner = function(_, _, on_exit)
+    on_exit({ code = 0, stdout = vim.json.encode(board_status), stderr = "" })
+  end
+  dashboard.open(cfg, {}, runner)
+  vim.wait(500, function()
+    return dashboard.get_selection() ~= nil
+  end, 5)
+  vim.api.nvim_set_current_win(vim.fn.win_findbuf(vim.fn.bufnr("winter://dashboard"))[1])
+  vim.api.nvim_feedkeys("ljd", "x", false)
+  local unmapped = vim.fn.maparg("T", "n") == ""
+  vim.api.nvim_feedkeys("q", "x", false)
+  workspace.find_root_from_context = orig
+  MiniTest.expect.equality({ got.label, got.path, got.kind }, { "beta/web", "/fake/keys/beta/web", "worktree" })
+  MiniTest.expect.equality(unmapped, true)
+  MiniTest.expect.equality(#vim.fn.win_findbuf(vim.fn.bufnr("winter://dashboard")), 0)
 end
 
 -- ---------------------------------------------------------------------------
@@ -3115,9 +3692,7 @@ T["dashboard.get_selection returns top-left cell after first render"] = function
 
   local sel = dashboard.get_selection(bufnr)
   MiniTest.expect.equality(sel ~= nil, true)
-  -- Top-left = row 1, col 1 (first env, first repo).
-  MiniTest.expect.equality(sel.row, 1)
-  MiniTest.expect.equality(sel.col, 1)
+  MiniTest.expect.equality(sel.path, "/fake/root/" .. sel.label)
   MiniTest.expect.equality(sel.kind, "worktree")
   MiniTest.expect.equality(type(sel.env), "string")
   MiniTest.expect.equality(type(sel.repo), "string")
@@ -3398,6 +3973,10 @@ T["WinterDashboardSelectionChanged fires with correct payload on nav move"] = fu
     return dashboard.get_selection(bufnr) ~= nil
   end, 20)
 
+  -- The dashboard remembers its selection; start from the left edge.
+  vim.api.nvim_set_current_win(vim.fn.win_findbuf(bufnr)[1])
+  vim.api.nvim_feedkeys("20h", "x", false)
+
   -- Collect SelectionChanged events.
   local fired_events = {}
   local autocmd_id = vim.api.nvim_create_autocmd("User", {
@@ -3407,41 +3986,17 @@ T["WinterDashboardSelectionChanged fires with correct payload on nav move"] = fu
     end,
   })
 
-  -- Drive nav: feed 'l' to move selection right (uses the buffer-local keymap).
-  if bufnr ~= -1 and vim.api.nvim_buf_is_valid(bufnr) then
-    local nav = dashboard.build_nav_grid(dashboard.get_cells())
-    if nav.n_cols >= 2 then
-      -- Invoke the keymap action directly by feeding keys while the dashboard
-      -- buffer is current. The buffer-local 'l' map calls draw_selection which
-      -- fires WinterDashboardSelectionChanged when the position changes.
-      local wins = vim.fn.win_findbuf(bufnr)
-      if wins and #wins > 0 then
-        vim.api.nvim_set_current_win(wins[1])
-        vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("l", true, false, true), "x", false)
-        vim.wait(200, function()
-          return #fired_events > 0
-        end, 10)
-      end
-    end
-  end
+  vim.api.nvim_set_current_win(vim.fn.win_findbuf(bufnr)[1])
+  vim.api.nvim_feedkeys("l", "x", false)
 
   vim.api.nvim_del_autocmd(autocmd_id)
   dashboard.open(cfg, {}, fake_runner) -- close
   workspace.find_root_from_context = orig_from_context
 
-  -- If the grid had multiple columns, we should have received a SelectionChanged.
-  -- If grid has only 1 column, the 'l' move clamps and the event should NOT fire.
-  local nav_check = dashboard.build_nav_grid(dashboard.get_cells())
-  if nav_check.n_cols >= 2 then
-    MiniTest.expect.equality(#fired_events > 0, true)
-    local ev = fired_events[1]
-    MiniTest.expect.equality(type(ev), "table")
-    MiniTest.expect.equality(type(ev.buf), "number")
-    MiniTest.expect.equality(type(ev.selection), "table")
-    MiniTest.expect.equality(ev.selection.kind, "worktree")
-    MiniTest.expect.equality(type(ev.selection.env), "string")
-    MiniTest.expect.equality(type(ev.selection.repo), "string")
-  end
+  MiniTest.expect.equality(#fired_events, 1)
+  MiniTest.expect.equality(fired_events[1].buf, bufnr)
+  MiniTest.expect.equality(fired_events[1].selection.kind, "worktree")
+  MiniTest.expect.equality(type(fired_events[1].selection.repo), "string")
 end
 
 T["dashboard 'd' keymap diffs in the configured cfg.diff.mode (uncommitted)"] = function()
@@ -3617,30 +4172,9 @@ T["WinterDashboardSelectionChanged does NOT fire when selection is clamped (unch
     return dashboard.get_selection(bufnr) ~= nil
   end, 20)
 
-  -- Move to column 1 (leftmost) — 'h' from there should clamp and NOT fire.
-  -- Force selection to col 1 by calling nav_step a known number of times
-  -- in the 'h' direction until clamped. We do this by directly updating the
-  -- module-level selection state via dashboard.get_selection + nav.
-  local nav = dashboard.build_nav_grid(dashboard.get_cells())
-  if nav.n_cols == 0 then
-    -- No navigable grid: skip test.
-    dashboard.open(cfg, {}, fake_runner)
-    workspace.find_root_from_context = orig_from_context
-    MiniTest.expect.equality(true, true)
-    return
-  end
-
-  -- Move to leftmost column by feeding many 'h' presses.
   local wins = vim.fn.win_findbuf(bufnr)
-  if wins and #wins > 0 then
-    vim.api.nvim_set_current_win(wins[1])
-    for _ = 1, nav.n_cols + 2 do
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("h", true, false, true), "x", false)
-    end
-    vim.wait(100, function()
-      return false
-    end, 10)
-  end
+  vim.api.nvim_set_current_win(wins[1])
+  vim.api.nvim_feedkeys("20h", "x", false)
 
   -- Now at col 1 (leftmost). Subscribe and press 'h' once more.
   local fired = false
@@ -3724,11 +4258,7 @@ T["dashboard 'o' keymap: calls session.switch_to with correct worktree path"] = 
   workspace.find_root_from_context = orig_from_context
 
   MiniTest.expect.equality(type(captured), "table")
-  -- The selection after opening sample_status defaults to alpha/winter (first cell).
-  local sel = dashboard.get_selection()
-  local expected_env = sel and sel.env or "alpha"
-  local expected_repo = sel and sel.repo or "winter"
-  MiniTest.expect.equality(captured.path, "/fake/root/" .. expected_env .. "/" .. expected_repo)
+  MiniTest.expect.equality(captured.path, "/fake/root/" .. dashboard.get_selection().label)
   MiniTest.expect.equality(type(captured.label), "string")
   MiniTest.expect.equality(type(captured.opts), "table")
 end

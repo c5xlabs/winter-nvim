@@ -30,21 +30,22 @@ included:
   - Worktrees picker — snacks.nvim fuzzy-finder over every `<env>/<repo>`
     feature-environment worktree and standalone repository; jump Neovim's
     working directory into it, restoring a saved session if one exists.
-  - Workspace status dashboard — a persistent toggle-able panel showing all
-    feature-environment worktrees and their git state, with hjkl navigation
-    and quick-diffs openable in a new tab.
+  - Workspace status dashboard — every standalone and feature worktree, a search box, and service states.
+  - Workspaces picker (`:WinterWorkspaces`) — find every winter workspace under
+    `workspaces.dirs` (default { "~" }), at most `workspaces.depth` (default 4)
+    levels down, with a mini dashboard preview.
   - Cross-repo diff viewer — aggregated multi-repo feature diff via
     paul-gross/codediff.nvim with branch/uncommitted/staged variants.
 
 Data for the worktrees picker is sourced by shelling out to: >
-  winter [global-args] ws worktrees --json
+  winter [global-args] workspace inspect worktrees --json
 <
 The command returns a JSON array of worktree descriptors; each element has
 these keys: `kind` ("worktree" or "standalone"), `env`, `repo`, `name`,
 `label`, and `path` (absolute). The `label` field (e.g. "alpha/winter" or
 "winter-context") is what the fuzzy matcher operates on.
 
-The dashboard calls `winter ws status --json` asynchronously, parses the
+The dashboard calls `winter workspace status --json` asynchronously, parses the
 result, and renders the env×repo grid in a persistent `nofile` buffer.
 
 When invoked outside of a winter workspace (no `.winter/config.toml`
@@ -58,7 +59,7 @@ REQUIREMENTS                                                *winter-requirements
 
   - Neovim >= 0.10  (vim.system, used to invoke the winter CLI, requires 0.10)
   - folke/snacks.nvim  (https://github.com/folke/snacks.nvim) — required
-    (worktrees picker + dashboard window via Snacks.win)
+    (pickers)
   - winter CLI on PATH (https://github.com/paul-gross/winter) — required
   - paul-gross/codediff.nvim (optional — required for :WinterDiff and dashboard
     quick-diffs; https://github.com/paul-gross/codediff.nvim)
@@ -178,20 +179,16 @@ Default configuration: >lua
       layout = nil,                        -- string | nil
     },
 
-    -- Dashboard window layout options.
+    -- Dashboard options.
     dashboard = {
-      -- Window position: "bottom" | "top" | "left" | "right" | "float"
-      position = "bottom",                 -- string
+      -- "float" over the editor, or "tab" for a tab of ordinary windows.
+      position = "float",                  -- string
 
-      -- Window size. Integer = lines/cols for docks; 0<n<1 = fraction.
-      -- For "float": { width = <number>, height = <number> }
-      size = 15,                           -- number | table
+      -- Size of the float: fractions of the editor, or cells when above 1.
+      size = { width = 0.9, height = 0.9 },
 
-      -- Border style for "float" position (any snacks border string).
-      border = "rounded",                  -- string
-
-      -- Window title string shown in the border. nil disables.
-      title = " Winter ",                  -- string | nil
+      -- Keys to change: an action name, a function, or false to unmap.
+      keys = {},                           -- table
     },
   })
 <
@@ -277,9 +274,17 @@ DASHBOARD                                                      *winter-dashboard
 
                                                              *:WinterDashboard*
 :WinterDashboard [winter-args...]
-  Toggle the workspace status dashboard. Opens a persistent panel showing all
-  feature-environment worktrees with git status (ahead/behind/dirty).
-  Closes the window when already visible (buffer stays alive in background).
+  Toggle the workspace status dashboard: a search box, standalone and feature
+  repositories with their git status, and service states. `<A-w>` cycles through
+  the panes, and `<C-w>` with `h` `j` `k` `l` moves between them. Going to a window
+  behind, or closing any pane, closes the dashboard. With `dashboard.position = "tab"` the panes are ordinary
+  windows in a tab of their own.
+
+  It opens on the grid. `/` starts a new search, `i` carries on with the last
+  one. Type parts of an environment and repo:
+  `betacontext` finds beta/winter-context. `<CR>` goes to the grid (on it, if found);
+  `<CR>` there goes to the selection.
+  `<Esc>` stays in the box in normal mode, to edit the search with `dd` and so on.
 
                                                                *:WinterRefresh*
 :WinterRefresh
@@ -287,20 +292,38 @@ DASHBOARD                                                      *winter-dashboard
   the dashboard window is not open.
 
 Dashboard keymaps (buffer-local):
-  `l` / `<Right>`  Move selection right (next env column)
-  `h` / `<Left>`   Move selection left (prev env column)
-  `j` / `<Down>`   Move selection down (next repo row)
-  `k` / `<Up>`     Move selection up (prev repo row)
-  `d`              Open a repo diff for the selected cell (uses config.diff.mode)
-  `D`              Open an env-wide diff for the selected env (uses config.diff.mode)
-  `a`              Open a repo diff vs main (origin/<main_branch>, fixed)
-  `A`              Open an env-wide diff vs main (all repos, fixed)
-  `s`              Open a repo diff vs master (origin/master, fixed)
-  `S`              Open an env-wide diff vs master (all repos, fixed)
-  `e`              Open a repo diff vs the previous commit (HEAD~1, fixed)
-  `E`              Open an env-wide diff vs HEAD~1 (all repos, fixed)
-  `o`              Open selected worktree in Neovim (cd + session switch); closes dashboard
-  `q`              Close the dashboard window (buffer stays alive/hidden)
+  `<C-h/j/k/l>`      Move between cells, also while typing
+  `h` `j` `k` `l`        Move between cells; other motions work too
+  `/`                Start a new search (goes back, in the box's normal mode)
+  `i`                Carry on with the search
+  `<C-e>` `<C-y>`      One row down, up, also while typing
+  `<C-d>` `<C-u>`      Half a page down, up
+  `gg` `G`             First, last row
+  `<C-Up>` `<C-Down>`  Older, newer search
+  `<C-f>` `<C-b>`      Scroll the services
+  `<A-p>` `<A-m>`      Hide the services, maximize
+  `?` `<C-/>` `<C-S-/>`  List the keys (with Ctrl also while typing)
+
+In the services pane, up and down select an environment or one service:
+  `u`                Start it (winter workspace service up)
+  `d`                Stop it
+  `r` `R`              Restart it
+  `<Tab>` `<S-Tab>`    Next, previous match, or row without a search
+  `<C-n>` `n`          Next match (`<C-n>` also while typing)
+  `<C-S-n>` `<C-p>` `N`  Previous match
+  `<CR>` `o`           Change directory to the selection
+  `d` `D`              Diff the repo / whole environment (config.diff.mode)
+  `a` `A`              ... against origin/<main_branch>
+  `s` `S`              ... against origin/master
+  `e` `E`              ... against HEAD~1
+  `f` `gr` `gl`          Find files, grep, git log
+  `y`                Yank the path
+  `r`                Refresh
+  `T`                Open winter's own terminal dashboard (:Winter tui)
+  `q` `<Esc>`          Close (while typing, `<Esc>` only ends insert mode)
+
+Set `dashboard.keys` to change them: each key takes an action name from
+winter.actions, a function `fun(sel, ctx)`, or `false` to unmap it.
 
 For uncommitted or staged diff variants, use |:WinterDashboardDiff|.
 
@@ -325,7 +348,7 @@ colorscheme overrides them naturally.
 
 Dashboard events:                                     *winter-dashboard-events*
   User WinterDashboardOpened
-    Fired when the dashboard window is shown (toggle open / first open).
+    Fired when the dashboard is opened.
     data = { buf }
 
   User WinterDashboardRefreshed
@@ -337,10 +360,8 @@ Dashboard events:                                     *winter-dashboard-events*
     data = { buf, selection = { kind, env, repo, row, col } }
 
 Dashboard scope note:                                 *winter-dashboard-scope*
-  The Neovim dashboard is read-only and MVP-scoped. It does not implement
-  fetch/pull/push/merge operations, drill-in detail views, or `git log --graph`
-  panels. These features remain in the Textual `winter dashboard` (the Python
-  TUI), which is the canonical full-featured surface for workspace management.
+  The dashboard reads; it does not fetch, pull, push or merge. Press `T` for
+  winter's own dashboard, which does.
 
 ==============================================================================
 LUA API                                                            *winter-api*
@@ -354,7 +375,7 @@ LUA API                                                            *winter-api*
 `require("winter").worktrees({opts})`
   Discover the workspace root, then open the snacks.nvim picker. The picker is
   driven by a native async finder: it opens immediately with a loading
-  indicator and fetches `winter [global_args] ws worktrees --json` off the UI
+  indicator and fetches `winter [global_args] workspace inspect worktrees --json` off the UI
   thread (via `vim.system(…, on_exit)`), populating when the CLI returns — the
   editor is never frozen. Selecting an entry calls |winter.switch_to()|.
 
@@ -392,7 +413,7 @@ LUA API                                                            *winter-api*
 
                                                     *winter.dashboard_selection()*
 `require("winter").dashboard_selection()`
-  Return the current dashboard selection as `{ kind, env, repo, row, col }`,
+  Return the current dashboard selection as `{ kind, env, repo, label, path }`,
   or nil if no selection.
 
                                                     *winter.dashboard_diff()*
@@ -447,18 +468,19 @@ PICKER KEYMAPS                                              *winter-picker-keys*
 
 Inside the worktrees picker:
 
-  `<c-s>`   Toggle git-status annotations (insert or normal mode).
-            When ON, re-fetches with `winter ws worktrees --json --status`
-            (slower, ~1s) and appends to each row:
-              +N  green   — N commits ahead of upstream
-              -N  yellow  — N commits behind upstream
-              [+N] red    — N uncommitted changes
-              =   dim     — clean, zero ahead/behind
-            The picker title changes to "Winter Worktrees (status)".
-            Press `<c-s>` again to return to the fast plain list.
-            The re-fetch is asynchronous: the picker stays interactive with a
-            loading indicator while it runs, and a rapid double `<c-s>` cannot
-            render a stale result.
+  `<c-s>`   Hide or show the git status column (insert or normal mode).
+
+The list shows at once; status is fetched behind it with
+`winter workspace status --json` and fills in when ready:
+  +N       green   — N commits ahead of main
+  -N       yellow  — N commits behind main
+  N files  red     — N uncommitted changes
+  [+A,-B]  cyan    — ahead/behind the tracked feature branch
+  [+]      orange  — local commits with no remote branch yet
+  ·        dim     — clean
+
+The preview shows the highlighted checkout's branch and upstream, uncommitted
+changes, and recent commits.
 
 ==============================================================================
 HEALTH CHECK                                                      *winter-health*
