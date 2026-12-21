@@ -84,6 +84,32 @@ T["a change of selection is announced; a move past the edge is not"] = function(
   })
 end
 
+T["a status that answers after the close is dropped, and one that never answers holds up only its opening"] = function()
+  local pending = {}
+  local opts = {
+    root = "/fake/slow",
+    routes = {
+      {
+        "workspace status",
+        function(_, reply)
+          pending[#pending + 1] = reply
+        end,
+      },
+    },
+  }
+  local heard_late = heard({ "WinterDashboardRefreshed" }, function()
+    board.with("float", function() end, opts)
+    pending[1](require("support.fakes").prints(require("support.fixtures").board_status))
+  end).WinterDashboardRefreshed
+  expect.equality(heard_late, {})
+  -- The next opening reads again, though an earlier read is still on its way.
+  board.with("float", function(dashboard)
+    expect.equality(#pending, 2)
+    dashboard.refresh()
+    expect.equality(#pending, 2)
+  end, opts)
+end
+
 T["the selection is nil before the first status, and for another buffer"] = function()
   local dashboard = require("winter.dashboard")
   board.with("float", function()

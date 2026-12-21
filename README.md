@@ -25,7 +25,7 @@ This plugin provides rich editor integration with winter workspaces. Integrated 
 |---|---|
 | Neovim | 0.10+ (`vim.system` requires 0.10) |
 | [folke/snacks.nvim](https://github.com/folke/snacks.nvim) | latest stable |
-| [winter CLI](https://github.com/paul-gross/winter) | on `$PATH` |
+| [winter CLI](https://github.com/paul-gross/winter) | the Rust CLI, on `$PATH` (a Python source tree through `--winter=PATH`, see below) |
 | [paul-gross/codediff.nvim](https://github.com/paul-gross/codediff.nvim) | latest (optional — required for `:WinterDiff` and dashboard quick-diffs) |
 
 Run `:checkhealth winter` after installation to confirm everything is wired up.
@@ -184,7 +184,7 @@ Opens the aggregated cross-repo diff for a winter feature environment using [pau
 :WinterDiff gamma --winter=/home/me/ws/alpha/winter   " with per-invocation winter-args
 ```
 
-The `[env]` argument is the first positional argument (default: `"alpha"`). `--repo <name>` limits the diff to a single repo worktree. Any remaining arguments are passed as global winter args for that invocation, overriding `config.winter_args` — useful for targeting a dev CLI build.
+The `[env]` argument is the first positional argument (default: `"alpha"`). `--repo <name>` limits the diff to a single repo worktree. Any remaining arguments are passed as global winter args for that invocation, overriding `config.winter_args` — useful for running a Python source tree with `--winter=PATH`.
 
 **Modes:**
 - **`branch`** — committed diff: HEAD vs `origin/<main_branch>` (uses `codediff.diff_repos`)
@@ -206,17 +206,25 @@ require("winter").diff({ env = "beta", mode = "uncommitted" })
 require("winter").diff({ env = "beta", repo = "winter" })
 
 -- With a per-invocation winter_args override
-require("winter").diff({ env = "gamma", winter_args = { "--winter=/path/to/dev-cli" } })
+-- Against another base than origin/<main_branch>
+require("winter").diff({ env = "beta", base = "HEAD~1" })
+
+-- With a per-invocation winter_args override: a Python winter source tree
+require("winter").diff({ env = "gamma", winter_args = { "--winter=/path/to/winter-source" } })
 ```
 
 An autocmd `User WinterDiffOpened` fires after dispatch with `data = { env, repo, mode }` — use it to react to diff opens without the plugin imposing keymaps.
 
 ### Optional winter-args pass-through
 
-All commands accept optional extra arguments that override `config.winter_args` for that single invocation. This is useful for targeting a development CLI build:
+All commands accept optional extra arguments that override `config.winter_args` for that single invocation.
+
+`--winter=PATH` runs a Python winter source tree, whose commands are spelled differently (`ws status --json` for `workspace status --json`, and so on); the plugin switches every command to that spelling when it sees the argument. Without it, the executable must be the Rust winter CLI.
+
+The command lines in "How it works" below are the Rust spellings.
 
 ```vim
-" Use a specific winter-cli source tree (--winter=PATH must be first — the plugin handles ordering):
+" Run a Python winter source tree (--winter=PATH must be first — the plugin handles ordering):
 :WinterWorktrees --winter=/home/me/ws/alpha/winter
 :Winter worktrees --winter=/home/me/ws/alpha/winter
 :WinterDiff beta --winter=/home/me/ws/alpha/winter
@@ -237,7 +245,7 @@ Tab completion on `:Winter <Tab>` lists available subcommands.
 require("winter").worktrees()
 
 -- Open with a per-invocation winter_args override
-require("winter").worktrees({ winter_args = { "--winter=/path/to/dev-cli" } })
+require("winter").worktrees({ winter_args = { "--winter=/path/to/winter-source" } })
 
 -- Switch directly to a path (useful for scripts)
 require("winter").switch_to("/abs/path/to/worktree", "alpha/winter")
@@ -275,7 +283,8 @@ search and `i` carries on with the last one. Type parts of an environment and re
 the pickers: `betacontext` finds `beta/winter-context`. The best match is selected first; `<Tab>`
 and the other next-match keys then go through the rest top to bottom, left to right. `<C-n>` and `<C-S-n>` (or
 `<C-p>`, where the terminal cannot send `<C-S-n>`) step through the matches,
-`<C-h>` `<C-j>` `<C-k>` `<C-l>` move the selection from there without leaving the box,
+`<C-h>` `<C-j>` `<C-k>` `<C-l>` move the selection from there without leaving the box
+(in the grid too, when it floats),
 `<CR>` moves to the grid with it selected, where single letters are keys, and a second
 `<CR>` goes there; `/` returns to the box. In the box `<CR>` only ever goes to the grid,
 match or not, and never acts. `<Esc>` stays in the box in normal mode, to edit the
@@ -291,7 +300,7 @@ Keys that type nothing, such as `<C-…>` and `<CR>`, work in the search box too
 
 | Key | Action |
 |---|---|
-| `<C-h>` `<C-j>` `<C-k>` `<C-l>` | Move between cells, also while typing |
+| `<C-h>` `<C-j>` `<C-k>` `<C-l>` | Move between cells while typing; in the grid only when it floats, as in a tab they are left to your window mappings |
 | `h` `j` `k` `l`, arrows | Move between cells; other motions work too |
 | `/` | Start a new search; in the search box's normal mode, go back to the grid |
 | `i` | Carry on with the search |

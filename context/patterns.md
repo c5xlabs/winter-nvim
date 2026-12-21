@@ -6,9 +6,11 @@ The conventions every module follows. Read before adding a feature, an action or
 
 `lua/winter/init.lua` builds the clients from the config — `winter.core.cli.new({ cmd, args })`
 and `winter.core.git.new()` — and hands each feature a `deps` table: its config, its clients
-and the capabilities it may use (`switch_to`, `diff`, `pick`, `tui`, `find_root`). A feature
-reaches the editor's surroundings only through `deps`; nothing below `init.lua` reads
-`require("winter").config` or starts a process of its own.
+and the capabilities it may use — functions such as opening a diff or switching to a worktree,
+or the process runner itself for a feature that runs a command no client spells. The `deps`
+builders in `init.lua` and the `winter.DashboardDeps` type own the set. A feature reaches the
+editor's surroundings only through `deps`; nothing below `init.lua` reads
+`require("winter").config` or starts a process other than through what it was given.
 
 - Per-use global args (`:WinterDashboard --winter=PATH`) become a client built for that use.
 - Tests build the same `deps` over fake clients (`tests/support/board.lua`).
@@ -53,9 +55,10 @@ that touch windows and buffers the plugin does not own are wrapped in `pcall`.
 
 ## Events
 
-Each feature announces itself with `User Winter<Feature>*` autocmds and changes nothing
-outside its own windows: `WinterDiffOpened`, `WinterDashboardOpened`,
-`WinterDashboardRefreshed`, `WinterDashboardSelectionChanged`.
+A feature that other configuration reacts to announces itself with `User Winter<Feature>*`
+autocmds, and no feature changes anything outside its own windows. The events and their
+payloads are listed in the module header that fires them, and for users in
+`doc/winter.txt` (`winter-dashboard-events`).
 
 ## Root discovery
 

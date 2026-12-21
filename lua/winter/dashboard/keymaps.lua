@@ -123,12 +123,11 @@ function M.install(view, board, config)
   end
 
   -- The search box. Ending insert mode stays there, to edit the search.
-  map("<Esc>", function()
-    require("winter.dashboard").close()
-  end, "close", prompt)
-  map("q", function()
-    require("winter.dashboard").close()
-  end, "close", prompt)
+  local function close()
+    board.run("close", actions.actions.close)
+  end
+  map("<Esc>", close, "close", prompt)
+  map("q", close, "close", prompt)
   map("/", board.to_grid, "go to the grid", prompt)
   map("<Down>", function()
     board.find(1)

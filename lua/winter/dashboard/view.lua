@@ -354,16 +354,26 @@ end
 
 ---Close the panes. A file that was opened in one of them stays: in its tab, or in
 --- the window behind when they float.
-function View:close()
-  local ours = { [self.grid] = self.grid_buf, [self.prompt] = self.prompt_buf, [self.services] = self.services_buf }
-  local foreign = nil
-  for _, win in ipairs(vim.api.nvim_tabpage_is_valid(self.tab) and vim.api.nvim_tabpage_list_wins(self.tab) or {}) do
-    local taken = ours[win] and ours[win] ~= vim.api.nvim_win_get_buf(win)
-    if taken or (not self.float and not ours[win] and vim.api.nvim_win_get_config(win).relative == "") then
-      foreign = win
-    end
+---Hand a file opened in a pane to the window behind; when that window refuses another
+--- buffer ('winfixbuf'), open it in a split beside it.
+---@param buf integer
+---@return integer win the window that shows it
+function View:hand_over(buf)
+  if pcall(vim.api.nvim_win_set_buf, self.previous_win, buf) then
+    return self.previous_win
   end
+  local split = self.previous_win
+  pcall(vim.api.nvim_win_call, self.previous_win, function()
+    vim.cmd.sbuffer(buf)
+    split = vim.api.nvim_get_current_win()
+  end)
+  return split
+end
 
+---Leave the panes for the editor: the window behind, or the tab before.
+---@param ours table<integer, integer> buffer by pane window
+---@param foreign integer|nil a window showing something not ours
+function View:leave(ours, foreign)
   local current = vim.api.nvim_get_current_win()
   if current == self.prompt then
     if vim.api.nvim_get_mode().mode:sub(1, 1) == "i" and vim.api.nvim_win_is_valid(self.previous_win) then
@@ -383,11 +393,9 @@ function View:close()
   end
   if self.float then
     if vim.api.nvim_win_is_valid(self.previous_win) then
-      if foreign then
-        vim.api.nvim_win_set_buf(self.previous_win, vim.api.nvim_win_get_buf(foreign))
-      end
-      if ours[current] then
-        vim.api.nvim_set_current_win(self.previous_win)
+      local target = foreign and self:hand_over(vim.api.nvim_win_get_buf(foreign)) or self.previous_win
+      if ours[vim.api.nvim_get_current_win()] then
+        pcall(vim.api.nvim_set_current_win, target)
       end
     end
   elseif not foreign and vim.api.nvim_get_current_tabpage() == self.tab then
@@ -395,6 +403,20 @@ function View:close()
       vim.api.nvim_set_current_tabpage(self.previous_tab)
     end
   end
+end
+
+---Close the panes and the backdrop. A file opened in a pane moves to the window
+--- behind. The panes close even when leaving them fails.
+function View:close()
+  local ours = { [self.grid] = self.grid_buf, [self.prompt] = self.prompt_buf, [self.services] = self.services_buf }
+  local foreign = nil
+  for _, win in ipairs(vim.api.nvim_tabpage_is_valid(self.tab) and vim.api.nvim_tabpage_list_wins(self.tab) or {}) do
+    local taken = ours[win] and ours[win] ~= vim.api.nvim_win_get_buf(win)
+    if taken or (not self.float and not ours[win] and vim.api.nvim_win_get_config(win).relative == "") then
+      foreign = win
+    end
+  end
+  local left, err = pcall(self.leave, self, ours, foreign)
   if self.backdrop and vim.api.nvim_win_is_valid(self.backdrop) then
     vim.api.nvim_win_close(self.backdrop, true)
   end
@@ -405,6 +427,9 @@ function View:close()
         vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
       end
     end
+  end
+  if not left then
+    vim.notify("winter.dashboard: " .. tostring(err), vim.log.levels.WARN)
   end
 end
 

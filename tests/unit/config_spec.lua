@@ -54,6 +54,7 @@ T["validate rejects what the plugin cannot use"] = function()
     { dashboard = { refresh = { status = 0 } } },
     { dashboard = { columns = { repo = "wide" } } },
     { dashboard = { services = 50 } },
+    { dashboard = { inactive_shade = { dark = 1.5 } } },
   }) do
     expect.equality({ opts, valid(opts) }, { opts, false })
   end

@@ -150,6 +150,10 @@ function M.validate(opts)
         if type(value) ~= "number" or value <= 0 then
           error(("winter.nvim: dashboard.%s.%s must be a positive number"):format(group, name), 2)
         end
+        -- A shade scales a color toward black: above 1 it is no color at all.
+        if group == "inactive_shade" and value > 1 then
+          error(("winter.nvim: dashboard.inactive_shade.%s must be at most 1"):format(name), 2)
+        end
       end
     end
     _validate("dashboard.position", d.position, "string", true)

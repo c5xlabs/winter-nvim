@@ -22,6 +22,12 @@ T["on a narrow screen they go below, as wide as the box"] = function()
   expect.equality(narrow.services.width, narrow.prompt.width)
 end
 
+T["the services go beside from an editor width, whatever the size of the float"] = function()
+  local placed = layout.place(130, 50, size, { services_width = 50, beside_from = 120 })
+  expect.equality({ placed.beside, placed.services.width }, { true, 50 })
+  expect.equality(layout.place(110, 50, { width = 1, height = 1 }, opts).beside, false)
+end
+
 T["the width of the services and where they go beside are settings"] = function()
   local placed = layout.place(300, 70, size, { services_width = 30, beside_from = 400 })
   expect.equality(placed.beside, false)
@@ -40,7 +46,7 @@ end
 
 T["sizes above 1 are cells"] = function()
   local placed = layout.place(300, 70, { width = 100, height = 30 }, opts)
-  expect.equality({ placed.beside, placed.prompt.width, placed.prompt.row }, { false, 98, 20 })
+  expect.equality({ placed.beside, placed.prompt.width, placed.prompt.row }, { true, 46, 20 })
 end
 
 return T

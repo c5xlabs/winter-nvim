@@ -1,7 +1,7 @@
 ---@mod winter.pickers.worktrees The worktrees picker
 ---@brief [[
---- Every worktree of the environments, source checkout and standalone of the
---- workspace, to change directory into. The list comes from a fast CLI call and shows
+--- Every worktree of the environments, every standalone, and the workspace repo
+--- itself, to change directory into. The list comes from a fast CLI call and shows
 --- at once; the git status of each fills in when the status document has been read,
 --- written as in the dashboard (see winter.status.cells). `<c-s>` hides or shows it.
 --- The preview shows the branch, the changed files and the recent commits.

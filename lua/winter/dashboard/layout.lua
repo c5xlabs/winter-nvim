@@ -41,7 +41,7 @@ function M.place(columns, lines, size, opts)
   local width, height = cells(size.width, columns), cells(size.height, lines)
   local row, col = math.floor((lines - height) / 2), math.floor((columns - width) / 2)
   -- Beside only where the box of the grid keeps a usable width.
-  local beside = width >= opts.beside_from and width - opts.services_width - 2 >= MIN_BOX
+  local beside = columns >= opts.beside_from and width - opts.services_width - 2 >= MIN_BOX
   local main = { width = width, height = height }
   local services = { row = row, col = col, width = math.max(1, width - 2), height = height - 2 }
   if opts.alone then

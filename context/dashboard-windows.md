@@ -1,4 +1,4 @@
-# Dashboard layout decision
+# Dashboard windows — layout decision and behaviour
 
 ## Decision: three floating panes, or the same panes in a tab
 

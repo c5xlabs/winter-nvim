@@ -64,7 +64,7 @@ local kept = {
 ---@field services_err string|nil
 ---@field service_lines winter.ServiceLine[]
 ---@field service_target winter.ServiceTarget|nil
----@field reading { status: boolean, services: boolean } reads on their way, so as not to start another
+---@field reading { status?: winter.DashView, services?: winter.DashView } the opening whose read is on its way, so as not to start another
 
 ---@param root string
 ---@return winter.DashState
@@ -78,7 +78,7 @@ local function fresh_state(root)
     matches = { list = {} },
     jump_pending = false,
     service_lines = {},
-    reading = { status = false, services = false },
+    reading = {},
   }
 end
 
@@ -248,9 +248,9 @@ end
 
 ---Read where the standalones are, their latest commits and the workspace repo.
 local function read_surroundings()
-  local root = state.root
+  local opened, root = win, state.root
   sources.surroundings(deps, root, state.status, function(found)
-    if not state or root ~= state.root then
+    if win ~= opened or not state or root ~= state.root then
       return
     end
     state.paths = found.paths
@@ -260,47 +260,60 @@ local function read_surroundings()
 end
 
 ---Read the services; redraw only when they changed.
-local function read_services()
-  if not state or state.reading.services then
+---Start a read for this opening of the dashboard, unless one is on its way. The read
+--- belongs to the opening: one that never answers holds up only that opening, and an
+--- answer after the dashboard closed, or moved to another workspace, is dropped.
+---@param kind "status"|"services"
+---@param read fun(root: string, done: fun(): boolean) `done` says whether to use the answer
+local function start_read(kind, read)
+  if not win or not state or state.reading[kind] == win then
     return
   end
-  local reading = state
-  reading.reading.services = true
-  deps.cli:services(reading.root, function(scopes, err, raw)
-    reading.reading.services = false
-    -- The dashboard moved to another workspace meanwhile, which reads its own.
-    if not win or state ~= reading or (raw and raw == state.services_raw) then
-      return
+  local opened, reading = win, state
+  reading.reading[kind] = opened
+  read(reading.root, function()
+    if reading.reading[kind] == opened then
+      reading.reading[kind] = nil
     end
-    state.scopes, state.services_err, state.services_raw = scopes, err, raw
-    state.extra.badges = scopes and services.badges(scopes) or {}
-    draw_services()
-    render()
+    return win == opened and state == reading and vim.api.nvim_buf_is_valid(kept.buf)
+  end)
+end
+
+---Read the services; redraw only when they changed.
+local function read_services()
+  start_read("services", function(root, done)
+    deps.cli:services(root, function(scopes, err, raw)
+      if not done() or (raw and raw == state.services_raw) then
+        return
+      end
+      state.scopes, state.services_err, state.services_raw = scopes, err, raw
+      state.extra.badges = scopes and services.badges(scopes) or {}
+      draw_services()
+      render()
+    end)
   end)
 end
 
 ---Read the status and draw it. Skipped while the dashboard is closed, or a read is
 --- already on its way.
 function M.refresh()
-  if not win or not state or state.reading.status or not kept.buf or not vim.api.nvim_buf_is_valid(kept.buf) then
+  if not kept.buf or not vim.api.nvim_buf_is_valid(kept.buf) then
     return
   end
-  local reading = state
-  reading.reading.status = true
-  deps.cli:status(reading.root, function(status, err)
-    reading.reading.status = false
-    -- The dashboard moved to another workspace meanwhile, which reads its own.
-    if state ~= reading or not vim.api.nvim_buf_is_valid(kept.buf) then
-      return
-    end
-    if not status then
-      return notify(err or "no status", vim.log.levels.ERROR)
-    end
-    state.status = status
-    require("winter.ui.highlights").setup(deps.config.dashboard)
-    render()
-    read_surroundings()
-    vim.api.nvim_exec_autocmds("User", { pattern = "WinterDashboardRefreshed", data = { buf = kept.buf } })
+  start_read("status", function(root, done)
+    deps.cli:status(root, function(status, err)
+      if not done() then
+        return
+      end
+      if not status then
+        return notify(err or "no status", vim.log.levels.ERROR)
+      end
+      state.status = status
+      require("winter.ui.highlights").setup(deps.config.dashboard)
+      render()
+      read_surroundings()
+      vim.api.nvim_exec_autocmds("User", { pattern = "WinterDashboardRefreshed", data = { buf = kept.buf } })
+    end)
   end)
 end
 

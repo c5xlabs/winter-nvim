@@ -78,6 +78,34 @@ T["a file opened in a floating pane goes to the window behind"] = function()
   vim.api.nvim_win_set_buf(behind, before)
 end
 
+T["a file opened in a pane, behind which no buffer may change, goes to a split"] = function()
+  local behind = vim.api.nvim_get_current_win()
+  local floats = function()
+    return #vim.tbl_filter(function(window)
+      return vim.api.nvim_win_get_config(window).relative ~= ""
+    end, vim.api.nvim_list_wins())
+  end
+  vim.wo[behind].winfixbuf = true
+  local ok, err = pcall(board.with, "float", function(dashboard)
+    vim.cmd("edit opened-beside.txt")
+    vim.wait(500, function()
+      return not dashboard.is_open()
+    end, 5)
+    expect.equality(floats(), 0)
+    expect.equality(vim.fs.basename(vim.api.nvim_buf_get_name(0)), "opened-beside.txt")
+    expect.equality(vim.api.nvim_get_current_win() ~= behind, true)
+  end)
+  for _, window in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if window ~= behind then
+      vim.api.nvim_win_close(window, true)
+    end
+  end
+  vim.wo[behind].winfixbuf = false
+  if not ok then
+    error(err, 0)
+  end
+end
+
 T["entering a window behind closes the float; another tab does not"] = function()
   local behind = vim.api.nvim_get_current_win()
   board.with("float", function(dashboard)
