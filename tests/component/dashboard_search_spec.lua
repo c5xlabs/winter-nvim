@@ -111,7 +111,12 @@ end
 T["while typing, Ctrl and hjkl move the selection, from the newest match"] = function()
   board.with("float", function(dashboard)
     feed("/alphaapi")
-    for _, way in ipairs({ { "<C-l>", "beta/api" }, { "<C-j>", "beta/web" }, { "<C-h>", "alpha/web" }, { "<C-k>", "alpha/api" } }) do
+    for _, way in ipairs({
+      { "<C-l>", "beta/api" },
+      { "<C-j>", "beta/web" },
+      { "<C-h>", "alpha/web" },
+      { "<C-k>", "alpha/api" },
+    }) do
       feed(way[1])
       expect.equality(selected(dashboard), way[2])
     end

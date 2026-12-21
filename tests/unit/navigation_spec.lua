@@ -18,7 +18,12 @@ end
 
 T["labels are where the cells live, relative to the workspace"] = function()
   expect.equality(
-    labels({ find("env", "beta"), find("worktree", "beta", "api"), find("repo", nil, "api"), find("standalone", nil, "canon") }),
+    labels({
+      find("env", "beta"),
+      find("worktree", "beta", "api"),
+      find("repo", nil, "api"),
+      find("standalone", nil, "canon"),
+    }),
     { "beta", "beta/api", "projects/api", "canon" }
   )
 end
@@ -59,10 +64,13 @@ T["matches read top to bottom, left to right, from the best one"] = function()
   local found = search.match("api", laid.cells)
   expect.equality(navigation.label(found.best), "projects/api")
   expect.equality(labels(found.list), { "projects/api", "alpha/api", "beta/api" })
-  expect.equality(labels(navigation.reading_order({ find("worktree", "beta", "web"), find("worktree", "alpha", "api") })), {
-    "alpha/api",
-    "beta/web",
-  })
+  expect.equality(
+    labels(navigation.reading_order({ find("worktree", "beta", "web"), find("worktree", "alpha", "api") })),
+    {
+      "alpha/api",
+      "beta/web",
+    }
+  )
   expect.equality(search.match("zzz", laid.cells), { list = {} })
 end
 

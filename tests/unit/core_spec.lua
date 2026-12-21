@@ -89,7 +89,8 @@ T["switching announces the new directory, with and without a session"] = functio
   vim.cmd.cd({ home })
   vim.fn.delete(dir, "rf")
   expect.equality({ ok, err }, { true })
-  local said = { "Changed directory to " .. vim.fn.fnamemodify(dir .. "/target", ":~"), vim.log.levels.INFO, "beta/api" }
+  local said =
+    { "Changed directory to " .. vim.fn.fnamemodify(dir .. "/target", ":~"), vim.log.levels.INFO, "beta/api" }
   expect.equality({ got[1], got[2], #got }, { said, said, 3 })
   expect.equality(got[3][2], vim.log.levels.WARN)
 end

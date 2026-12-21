@@ -13,10 +13,7 @@ T["it opens on the grid, in a buffer that is kept between uses"] = function()
   board.with("float", function(dashboard)
     expect.equality({ vim.bo.filetype, vim.api.nvim_get_mode().mode }, { "winter_dashboard", "n" })
     first = vim.api.nvim_get_current_buf()
-    expect.equality(
-      { vim.bo.buftype, vim.bo.modifiable, vim.bo.bufhidden },
-      { "nofile", false, "hide" }
-    )
+    expect.equality({ vim.bo.buftype, vim.bo.modifiable, vim.bo.bufhidden }, { "nofile", false, "hide" })
     expect.equality(dashboard.is_open(), true)
   end)
   board.with("float", function()

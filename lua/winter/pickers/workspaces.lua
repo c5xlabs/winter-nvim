@@ -212,7 +212,8 @@ function M.open(deps)
   local cfg = deps.config
   require("winter.ui.highlights").setup(cfg.dashboard)
   -- A preview must not download: a workspace may select a release that is not installed.
-  local offline = require("winter.core.cli").runs_python(deps.cli.args) and deps.cli or deps.cli:with_args({ "--offline" })
+  local offline = require("winter.core.cli").runs_python(deps.cli.args) and deps.cli
+    or deps.cli:with_args({ "--offline" })
 
   local cwd = vim.fn.getcwd()
   local name_width = 0

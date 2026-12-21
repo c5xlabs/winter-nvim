@@ -14,7 +14,10 @@ T["global args go right after the executable"] = function()
   local client = cli.new({ cmd = "w", args = { "--a", "--b" } })
   expect.equality(client:argv("status"), { "w", "--a", "--b", "workspace", "status", "--json" })
   expect.equality(client:argv("service", "up", "alpha"), { "w", "--a", "--b", "workspace", "service", "up", "alpha" })
-  expect.equality(client:with_args({ "--offline" }):argv("dashboard"), { "w", "--a", "--b", "--offline", "workspace", "dashboard" })
+  expect.equality(
+    client:with_args({ "--offline" }):argv("dashboard"),
+    { "w", "--a", "--b", "--offline", "workspace", "dashboard" }
+  )
   expect.equality(client.args, { "--a", "--b" })
 end
 
@@ -55,7 +58,10 @@ T["worktrees are read, skipping entries without a label and a path"] = function(
   client:worktrees("/w", function(items)
     got = items
   end)
-  expect.equality(got, { { kind = "worktree", env = "alpha", repo = "api", label = "alpha/api", path = "/w/alpha/api" } })
+  expect.equality(
+    got,
+    { { kind = "worktree", env = "alpha", repo = "api", label = "alpha/api", path = "/w/alpha/api" } }
+  )
   expect.equality(calls[1], { "winter", "workspace", "inspect", "worktrees", "--json" })
   expect.equality({ cli.parse_worktrees("") }, { nil, "winter CLI returned empty output" })
   expect.equality(select(2, cli.parse_worktrees("nope")) ~= nil, true)

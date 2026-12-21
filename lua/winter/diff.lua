@@ -54,7 +54,8 @@ function M.worktrees(status, opts, exists)
       local repo = worktree.repo or "?"
       local root = opts.workspace_root .. "/" .. opts.env .. "/" .. repo
       if (not opts.repo or repo == opts.repo) and exists(root) then
-        found[#found + 1] = { root = root, label = opts.env .. "/" .. repo, main_branch = worktree.main_branch or "master" }
+        found[#found + 1] =
+          { root = root, label = opts.env .. "/" .. repo, main_branch = worktree.main_branch or "master" }
       end
     end
   end

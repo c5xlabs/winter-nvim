@@ -91,7 +91,10 @@ T["an environment without a feature branch or an upstream is drawn"] = function(
 end
 
 T["titles are centered, and the legend keeps to the last line"] = function()
-  expect.equality(grid.build(fixtures.board_status, { width = 101 }).lines[1], (" "):rep(39) .. "Standalone Repositories")
+  expect.equality(
+    grid.build(fixtures.board_status, { width = 101 }).lines[1],
+    (" "):rep(39) .. "Standalone Repositories"
+  )
   local tall = grid.build(fixtures.board_status, { width = 200, height = 40 })
   expect.equality(#tall.lines, 40)
   local before, legend = tall.lines[40]:match("^( +)(.*)$")

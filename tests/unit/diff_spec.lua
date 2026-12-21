@@ -27,9 +27,12 @@ local function worktrees(opts, exists)
 end
 
 T["an environment's worktrees are those on disk, of one repo when asked"] = function()
-  expect.equality(vim.tbl_map(function(w)
-    return w.label
-  end, worktrees({ env = "epsilon" })), { "epsilon/winter", "epsilon/winter-nvim", "epsilon/winter-context" })
+  expect.equality(
+    vim.tbl_map(function(w)
+      return w.label
+    end, worktrees({ env = "epsilon" })),
+    { "epsilon/winter", "epsilon/winter-nvim", "epsilon/winter-context" }
+  )
   expect.equality(worktrees({ env = "epsilon", repo = "winter-context" }), {
     { root = "/ws/epsilon/winter-context", label = "epsilon/winter-context", main_branch = "main" },
   })
@@ -41,11 +44,17 @@ end
 
 T["a branch diff compares HEAD with each repo's main branch, or a given base"] = function()
   local found = worktrees({ env = "epsilon" })
-  expect.equality(vim.tbl_map(function(spec)
-    return spec.base
-  end, diff.branch_specs(found)), { "origin/master", "origin/master", "origin/main" })
+  expect.equality(
+    vim.tbl_map(function(spec)
+      return spec.base
+    end, diff.branch_specs(found)),
+    { "origin/master", "origin/master", "origin/main" }
+  )
   local specs = diff.branch_specs(found, "HEAD~1")
-  expect.equality(specs[3], { root = "/ws/epsilon/winter-context", base = "HEAD~1", target = "HEAD", label = "epsilon/winter-context" })
+  expect.equality(
+    specs[3],
+    { root = "/ws/epsilon/winter-context", base = "HEAD~1", target = "HEAD", label = "epsilon/winter-context" }
+  )
   expect.equality(diff.uncommitted_roots(found)[2], { root = "/ws/epsilon/winter-nvim", label = "epsilon/winter-nvim" })
 end
 
@@ -94,10 +103,16 @@ T["open reads the status and hands the worktrees to codediff, in each mode"] = f
       diff.open(d, { env = "alpha", mode = mode, root = root })
     end
     vim.api.nvim_del_augroup_by_id(group)
-    expect.equality(vim.tbl_map(function(call)
-      return call[1]
-    end, asked), { "branch", "uncommitted", "uncommitted" })
-    expect.equality(asked[1][2], { { root = root .. "/alpha/winter", base = "origin/master", target = "HEAD", label = "alpha/winter" } })
+    expect.equality(
+      vim.tbl_map(function(call)
+        return call[1]
+      end, asked),
+      { "branch", "uncommitted", "uncommitted" }
+    )
+    expect.equality(
+      asked[1][2],
+      { { root = root .. "/alpha/winter", base = "origin/master", target = "HEAD", label = "alpha/winter" } }
+    )
     expect.equality(asked[1][3], { layout = "inline" })
     expect.equality(opened[2], { env = "alpha", mode = "uncommitted" })
   end)

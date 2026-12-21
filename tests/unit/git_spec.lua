@@ -10,7 +10,10 @@ T["git runs in the checkout without optional locks"] = function()
   fakes.clients(runner).git:porcelain("/w/canon", function(lines)
     got = lines
   end)
-  expect.equality(runner.calls[1], { "git", "--no-optional-locks", "-C", "/w/canon", "status", "--porcelain=v2", "--branch" })
+  expect.equality(
+    runner.calls[1],
+    { "git", "--no-optional-locks", "-C", "/w/canon", "status", "--porcelain=v2", "--branch" }
+  )
   expect.equality(got, fixtures.porcelain)
 end
 

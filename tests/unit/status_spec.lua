@@ -7,9 +7,14 @@ local fixtures = require("support.fixtures")
 
 ---The text of a cell and the group of each span, as `text|group,group`.
 local function shown(cell)
-  return cell.text .. "|" .. table.concat(vim.tbl_map(function(span)
-    return span[3]
-  end, cell.spans), ",")
+  return cell.text
+    .. "|"
+    .. table.concat(
+      vim.tbl_map(function(span)
+        return span[3]
+      end, cell.spans),
+      ","
+    )
 end
 
 T["a document's nulls are nil, and a bad one is an error"] = function()
