@@ -1,9 +1,9 @@
 # winter.nvim
 
-[![CI](https://github.com/paul-gross/winter-nvim/actions/workflows/ci.yml/badge.svg)](https://github.com/paul-gross/winter-nvim/actions/workflows/ci.yml)
+[![CI](https://github.com/c5xlabs/winter-nvim/actions/workflows/ci.yml/badge.svg)](https://github.com/c5xlabs/winter-nvim/actions/workflows/ci.yml)
 [![License: FSL-1.1-ALv2](https://img.shields.io/badge/License-FSL--1.1--ALv2-blue.svg)](LICENSE)
 
-Neovim integration for [winter](https://github.com/paul-gross/winter) workspaces.
+Neovim integration for [winter](https://github.com/c5xlabs/winter) workspaces.
 
 📚 **Documentation:** <https://paul-gross.github.io/winter-docs/>
 
@@ -15,7 +15,7 @@ This plugin provides rich editor integration with winter workspaces. Integrated 
 - **Cross-repo diff viewer** — aggregated multi-repo feature diff via [paul-gross/codediff.nvim](https://github.com/paul-gross/codediff.nvim), with branch/uncommitted/staged variants.
 
 <!-- Screenshot placeholder: add a GIF or PNG of the picker in action -->
-<!-- ![winter.nvim picker](https://github.com/paul-gross/winter-nvim/assets/screenshot.gif) -->
+<!-- ![winter.nvim picker](https://github.com/c5xlabs/winter-nvim/assets/screenshot.gif) -->
 
 ---
 
@@ -25,7 +25,7 @@ This plugin provides rich editor integration with winter workspaces. Integrated 
 |---|---|
 | Neovim | 0.10+ (`vim.system` requires 0.10) |
 | [folke/snacks.nvim](https://github.com/folke/snacks.nvim) | latest stable |
-| [winter CLI](https://github.com/paul-gross/winter) | the Rust CLI, on `$PATH` (a Python source tree through `--winter=PATH`, see below) |
+| [winter CLI](https://github.com/c5xlabs/winter-workspace) | the Rust CLI, on `$PATH` (a Python source tree through `--winter=PATH`, see below) |
 | [paul-gross/codediff.nvim](https://github.com/paul-gross/codediff.nvim) | latest (optional — required for `:WinterDiff` and dashboard quick-diffs) |
 
 Run `:checkhealth winter` after installation to confirm everything is wired up.
@@ -38,7 +38,7 @@ Run `:checkhealth winter` after installation to confirm everything is wired up.
 
 ```lua
 {
-  "paul-gross/winter-nvim",
+  "c5xlabs/winter-nvim",
   dependencies = {
     "folke/snacks.nvim",                    -- required (pickers)
     "paul-gross/codediff.nvim",             -- optional (required for :WinterDiff and dashboard quick-diffs)
@@ -63,7 +63,7 @@ vim.keymap.set("n", "<leader>fd", "<cmd>WinterDashboard<cr>",  { desc = "Winter:
 
 ```lua
 use {
-  "paul-gross/winter-nvim",
+  "c5xlabs/winter-nvim",
   requires = {
     "folke/snacks.nvim",          -- required
     "paul-gross/codediff.nvim",   -- optional (diff features)
