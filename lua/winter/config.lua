@@ -9,7 +9,7 @@
 ---@field cd_command string Vim cd command scope: "cd" | "tcd" | "lcd" (default: "cd")
 ---@field diff Winter.DiffConfig Cross-repo feature diff viewer (see winter.diff)
 ---@field dashboard Winter.DashboardConfig Dashboard window layout (see winter.dashboard)
----@field workspaces Winter.WorkspacesConfig Where :WinterWorkspaces looks (see winter.workspaces)
+---@field workspaces Winter.WorkspacesConfig Where :WinterWorkspaces looks (see winter.pickers.workspaces)
 
 ---@class Winter.WorkspacesConfig
 ---@field dirs string[] Directories to search (default: { "~" })

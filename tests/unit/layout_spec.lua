@@ -28,6 +28,16 @@ T["the width of the services and where they go beside are settings"] = function(
   expect.equality(layout.place(300, 70, size, { services_width = 30, beside_from = 100 }).services.width, 30)
 end
 
+T["the services go below when beside them the grid would be too narrow"] = function()
+  local placed = layout.place(60, 40, { width = 1, height = 1 }, { services_width = 50, beside_from = 40 })
+  expect.equality(placed.beside, false)
+  expect.equality(placed.prompt.width, 58)
+  local tiny = layout.place(3, 3, { width = 1, height = 1 }, opts)
+  for _, pane in ipairs({ "prompt", "grid", "services" }) do
+    expect.equality({ pane, tiny[pane].width >= 1, tiny[pane].height >= 1 }, { pane, true, true })
+  end
+end
+
 T["sizes above 1 are cells"] = function()
   local placed = layout.place(300, 70, { width = 100, height = 30 }, opts)
   expect.equality({ placed.beside, placed.prompt.width, placed.prompt.row }, { false, 98, 20 })

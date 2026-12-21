@@ -279,9 +279,10 @@ local function read_services()
   end)
 end
 
----Read the status and draw it. Skipped while a read is already on its way.
+---Read the status and draw it. Skipped while the dashboard is closed, or a read is
+--- already on its way.
 function M.refresh()
-  if not state or state.reading.status or not kept.buf or not vim.api.nvim_buf_is_valid(kept.buf) then
+  if not win or not state or state.reading.status or not kept.buf or not vim.api.nvim_buf_is_valid(kept.buf) then
     return
   end
   local reading = state
@@ -512,6 +513,18 @@ function board.run(name, fn)
   end
 end
 
+---Diff the selection with what the dashboard has on screen.
+---@param opts? { scope?: "repo"|"env", mode?: "branch"|"uncommitted"|"staged" }
+---@return boolean diffed false with nothing selected
+function M.diff_selection(opts)
+  opts = opts or {}
+  if not win or not M.get_selection() then
+    return false
+  end
+  board.run(nil, actions.diff((opts.scope or "repo") == "env", opts.mode or "branch"))
+  return true
+end
+
 ---Run a services action on the selected scope or service.
 ---@param fn fun(target: winter.ServiceTarget, ctx: winter.ActionContext)
 function board.run_service(fn)
@@ -602,10 +615,21 @@ local function watch()
     local position = vim.api.nvim_win_get_cursor(0)
     select(navigation.at(state.cells, position[1] - 1, position[2]))
   end)
+  -- Whether the window the keyboard left was one of the panes.
+  local from_pane = true
+  vim.api.nvim_create_autocmd("WinLeave", {
+    group = GROUP,
+    callback = function()
+      from_pane = still_open() and opened:pane_of(vim.api.nvim_get_current_win()) ~= nil
+    end,
+  })
   on("BufEnter", opened.grid_buf, function()
     cursor.hide(true)
-    -- Back from a diff or another tab: things have probably changed.
-    M.refresh()
+    -- Back from a diff or another tab, things have probably changed; from another pane,
+    -- nothing has.
+    if not from_pane then
+      M.refresh()
+    end
   end)
   on("BufLeave", opened.grid_buf, function()
     cursor.hide(false)

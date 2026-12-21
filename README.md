@@ -1,7 +1,7 @@
 # winter.nvim
 
 [![CI](https://github.com/paul-gross/winter-nvim/actions/workflows/ci.yml/badge.svg)](https://github.com/paul-gross/winter-nvim/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: FSL-1.1-ALv2](https://img.shields.io/badge/License-FSL--1.1--ALv2-blue.svg)](LICENSE)
 
 Neovim integration for [winter](https://github.com/paul-gross/winter) workspaces.
 
@@ -133,6 +133,10 @@ require("winter").setup({
     layout = nil,  -- string | nil
   },
 
+  -- Where :WinterWorkspaces looks for workspaces: below each directory, at most
+  -- `depth` levels down. See "Finding workspaces".
+  workspaces = { dirs = { "~" }, depth = 4 },
+
   -- Configuration for the workspace status dashboard (:WinterDashboard).
   dashboard = {
     position = "float",  -- or "tab"
@@ -161,7 +165,7 @@ require("winter").setup({
 | Command | Description |
 |---|---|
 | `:WinterWorktrees [winter-args...]` | Open the worktrees picker |
-| `:Winter [worktrees\|diff\|dashboard] [winter-args...]` | Umbrella dispatcher; no args defaults to worktrees |
+| `:Winter [worktrees\|workspaces\|diff\|dashboard\|tui\|refresh] [winter-args...]` | Umbrella dispatcher; no args defaults to worktrees. `tui` toggles winter's own terminal dashboard in a float |
 | `:WinterWorkspaces` | Find a winter workspace and switch to it |
 | `:WinterDiff[!] [env] [--repo <name>] [winter-args...]` | Open the cross-repo diff viewer for `env` (default: `alpha`); `!` forces uncommitted mode |
 | `:WinterDashboard [winter-args...]` | Toggle the workspace status dashboard |
@@ -237,6 +241,12 @@ require("winter").worktrees({ winter_args = { "--winter=/path/to/dev-cli" } })
 
 -- Switch directly to a path (useful for scripts)
 require("winter").switch_to("/abs/path/to/worktree", "alpha/winter")
+
+-- Find a winter workspace on this machine and switch to it
+require("winter").workspaces()
+
+-- Toggle winter's own terminal dashboard in a float
+require("winter").tui()
 ```
 
 ---
@@ -289,10 +299,11 @@ Keys that type nothing, such as `<C-…>` and `<CR>`, work in the search box too
 | `<C-d>` / `<C-u>`, `gg` / `G` | Half a page down, up; first, last row |
 | `<C-Up>` / `<C-Down>` | Older, newer search |
 | `<Tab>`, `<S-Tab>` (also with `<C-…>`) | Next, previous match; without a search, next, previous row |
+| `<Down>` / `<Up>` in the search box | Next, previous match |
 | `<C-n>` / `n`, `<C-S-n>` / `<C-p>` / `N` | Next, previous match |
-| `<CR>` / `o` | Change directory to the selection (restoring its session) |
+| `<CR>` / `o` / double click | Change directory to the selection (restoring its session) |
 | `d` / `D` | Diff the repo / the whole environment, in `config.diff.mode` |
-| `a` / `A` | The same against `origin/<main_branch>` |
+| `a` / `A` | The same against `origin/<main_branch>` (a standalone: against its upstream) |
 | `s` / `S` | The same against `origin/master` |
 | `e` / `E` | The same against `HEAD~1` |
 | `f` / `gr` | Find files / grep in the selection |
@@ -378,8 +389,8 @@ Each worktree cell is colored according to its git status:
 
 | Color | Meaning | Highlight group |
 |---|---|---|
-| green | commits ahead of upstream (`+N`) | `WinterDashAhead` |
-| yellow | commits behind upstream (`-N`) | `WinterDashBehind` |
+| green | commits ahead of main (`+N`) | `WinterDashAhead` |
+| yellow | commits behind main (`-N`) | `WinterDashBehind` |
 | red | uncommitted working-tree changes (`N files`) | `WinterDashDirty` |
 | cyan | tracking branch diverged from remote feature branch (`[+A,-B]`) | `WinterDashDiverged` |
 | orange | unborn upstream — local commits exist but no remote tracking ref (`[+]`) | `WinterDashUnborn` |
@@ -404,7 +415,9 @@ Environment name badges (extension indicators) are rendered in `WinterDashBadge`
 | `:WinterDashboardDiff repo uncommitted` | repo | uncommitted |
 | `:WinterDashboardDiff env staged` | env | staged (routes to uncommitted explorer) |
 
-Quick-diffs reuse the already-fetched status JSON — no extra CLI round-trip.
+Outside an environment there is no worktree to compare: a repo name diffs its source checkout, against the main branch
+its worktrees report, and a standalone or the workspace repo diffs against the branch it tracks, as the status document
+gives no main branch for them.
 
 #### `User WinterDashboard*` events
 
@@ -426,27 +439,7 @@ vim.api.nvim_create_autocmd("User", {
 
 #### Dashboard `setup` options
 
-```lua
-require("winter").setup({
-  dashboard = {
-    position = "float",  -- or "tab"
-    size = { width = 0.9, height = 0.9 },  -- of the float: fractions, or cells when above 1
-    title = "Winter Dashboard",
-    -- Change keys: an action name, a function(sel, ctx), or false to unmap.
-    keys = {},
-    -- The same in the services pane, where sel is the selected scope or service.
-    service_keys = {},
-    -- How often the status and the services are read, in milliseconds.
-    refresh = { status = 30000, services = 5000 },
-    -- Comfortable widths of the grid's columns, as far as the window allows.
-    columns = { repo = 42, other = 22 },
-    -- Width of the services pane, and the editor width from which it goes beside the grid.
-    services = { width = 50, beside_from = 120 },
-    -- How much darker the panes without the keyboard are, on dark and light backgrounds.
-    inactive_shade = { dark = 0.66, light = 0.92 },
-  },
-})
-```
+All dashboard options, with their defaults, are under `dashboard` in [Configuration](#configuration).
 
 #### Scope note
 
@@ -462,8 +455,9 @@ winter's own dashboard, which does.
 When the picker is opened, the plugin walks up the directory tree starting from
 the current buffer's file directory (falling back to `cwd` if the buffer has no
 associated file). The workspace root is the first ancestor directory that
-contains a `.winter/` directory. This matches the winter CLI's own root
-convention, so the plugin recognises every winter workspace.
+contains `.winter/config.toml`, as the winter CLI finds it. A bare `.winter/`
+does not count: services leave one, with only logs and state, in each
+environment.
 
 If no such ancestor is found, the plugin emits a clean message and returns
 without opening a picker:
@@ -501,9 +495,9 @@ The dashboard calls:
 winter [global-args] workspace status --json
 ```
 
-asynchronously via `vim.system(…, on_exit)`, then parses the JSON and renders the env×repo grid. A `vim.uv` repeating timer triggers a background refresh every 30 seconds (the poll rate of winter's own dashboard) so the display stays current. The initial fetch runs immediately on open; the timer fires for subsequent updates.
+asynchronously via `vim.system(…, on_exit)`, then parses the JSON and renders the env×repo grid. A `vim.uv` repeating timer refreshes it in the background every `dashboard.refresh.status` milliseconds (default 30 seconds, the poll rate of winter's own dashboard) so the display stays current, and coming back to the dashboard from another tab or window reads it again. The initial fetch runs immediately on open; the timer fires for subsequent updates.
 
-Service states come from `winter workspace service status --json` every 5 seconds.
+Service states come from `winter workspace service status --json` every `dashboard.refresh.services` milliseconds (default 5 seconds).
 Standalone paths come from `inspect worktrees`; their latest commits, and the state
 of the workspace repo itself, from git.
 

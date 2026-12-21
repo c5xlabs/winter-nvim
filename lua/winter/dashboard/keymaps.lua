@@ -211,7 +211,7 @@ function M.install(view, board, config)
     if scope ~= "repo" and scope ~= "env" then
       return vim.notify("WinterDashboardDiff: scope must be repo or env", vim.log.levels.ERROR)
     end
-    require("winter").dashboard_diff({ scope = scope, mode = mode })
+    board.run(nil, actions.diff(scope == "env", mode))
   end, {
     nargs = "*",
     desc = "Open diff for dashboard selection: [repo|env] [branch|uncommitted|staged]",

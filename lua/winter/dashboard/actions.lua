@@ -133,12 +133,31 @@ function A.open(sel, ctx)
   ctx.switch_to(sel.path, sel.label)
 end
 
+---The base a checkout outside the environments is diffed against, without one given:
+--- a source checkout's main branch, as its worktrees report it; otherwise, having no
+--- main branch to go by, the branch it tracks.
+---@param sel winter.Selection
+---@param status table
+---@return string
+local function checkout_base(sel, status)
+  if sel.kind == "repo" then
+    for _, env in ipairs(status and status.environments or {}) do
+      for _, worktree in ipairs(env.worktrees or {}) do
+        if worktree.repo == sel.repo and worktree.main_branch then
+          return "origin/" .. worktree.main_branch
+        end
+      end
+    end
+  end
+  return "@{upstream}"
+end
+
 ---A diff of the selection.
 ---@param whole_env boolean every repo of the environment
 ---@param mode? string defaults to `config.diff.mode`
 ---@param base? string defaults to each repo's main branch
 ---@return fun(sel: winter.Selection, ctx: winter.ActionContext)
-local function diff(whole_env, mode, base)
+function M.diff(whole_env, mode, base)
   return function(sel, ctx)
     local diff_mode = mode or ctx.cfg.diff.mode or "branch"
     if sel.env then
@@ -153,19 +172,19 @@ local function diff(whole_env, mode, base)
     elseif whole_env then
       warn("not in an environment")
     elseif sel.path then
-      ctx.diff_checkout(sel.path, sel.label, diff_mode, base or "@{upstream}")
+      ctx.diff_checkout(sel.path, sel.label, diff_mode, base or checkout_base(sel, ctx.status))
     end
   end
 end
 
-A.diff = diff(false)
-A.diff_env = diff(true)
-A.diff_main = diff(false, "branch")
-A.diff_env_main = diff(true, "branch")
-A.diff_master = diff(false, "branch", "origin/master")
-A.diff_env_master = diff(true, "branch", "origin/master")
-A.diff_previous = diff(false, "branch", "HEAD~1")
-A.diff_env_previous = diff(true, "branch", "HEAD~1")
+A.diff = M.diff(false)
+A.diff_env = M.diff(true)
+A.diff_main = M.diff(false, "branch")
+A.diff_env_main = M.diff(true, "branch")
+A.diff_master = M.diff(false, "branch", "origin/master")
+A.diff_env_master = M.diff(true, "branch", "origin/master")
+A.diff_previous = M.diff(false, "branch", "HEAD~1")
+A.diff_env_previous = M.diff(true, "branch", "HEAD~1")
 
 ---A snacks picker over the selection. An environment is searched through its
 --- worktrees: the workspace repo ignores the environment directory itself.

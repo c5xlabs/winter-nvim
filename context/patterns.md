@@ -12,10 +12,14 @@ reaches the editor's surroundings only through `deps`; nothing below `init.lua` 
 
 - Per-use global args (`:WinterDashboard --winter=PATH`) become a client built for that use.
 - Tests build the same `deps` over fake clients (`tests/support/board.lua`).
+- Exceptions, each an entry point of its own rather than a feature: `health.lua` reads the config and asks the CLI
+  its version for `:checkhealth`, and `tui.lua` runs winter's terminal dashboard as a terminal job, which
+  `winter.core.process` does not cover.
 
 ## The process seam
 
-`winter.core.process.system(argv, { cwd }, on_exit)` is the one place a process starts. The
+`winter.core.process.system(argv, { cwd }, on_exit)` is the one place a command runs (the terminal job and the health
+check aside, above). The
 clients take a `runner` of that shape and a `schedule` (default `vim.schedule`), so results
 reach callers on the main loop. Tests pass a runner that answers from canned routes and a
 `schedule` that runs at once, so a call's result is observable when it returns.
@@ -62,10 +66,7 @@ leave a bare `.winter/` in environments, which does not count.
 
 ## CLI contract
 
-The views read `winter workspace status --json`; `winter.status.document` lists the fields.
-The tracking markers depend on `main_branch`, `upstream`, `tracking_ahead`,
-`tracking_behind` and `tracking_ref_present`; environment badges on `extensions`. The
-services pane reads `envs[] { env, port_base, services[] { name, state, health, ports } }`
-from `winter workspace service status --json`. See
-`workspace:/context/winter/cli/usage/ws/status.md` for the wire contract, and re-verify these
-fields when the CLI schema changes.
+The fields the plugin reads are listed where they are read: the status document's in `winter.status.document`, the
+worktrees list's and the services document's in `winter.core.cli`. The workspace documents the status contract under
+its Python spelling, `winter ws status`, at `workspace:/context/winter/cli/usage/ws/status.md`; the plugin reads the
+Rust spelling with the same fields. Re-verify those lists when the CLI schema changes.

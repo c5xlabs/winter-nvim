@@ -7,6 +7,10 @@
 
 local M = {}
 
+-- The narrowest box of the search line and the grid, borders included, that the
+-- services may stand beside.
+local MIN_BOX = 40
+
 ---@class winter.DashPlace
 ---@field row integer
 ---@field col integer
@@ -36,9 +40,10 @@ function M.place(columns, lines, size, opts)
   end
   local width, height = cells(size.width, columns), cells(size.height, lines)
   local row, col = math.floor((lines - height) / 2), math.floor((columns - width) / 2)
-  local beside = width >= opts.beside_from
+  -- Beside only where the box of the grid keeps a usable width.
+  local beside = width >= opts.beside_from and width - opts.services_width - 2 >= MIN_BOX
   local main = { width = width, height = height }
-  local services = { row = row, col = col, width = width - 2, height = height - 2 }
+  local services = { row = row, col = col, width = math.max(1, width - 2), height = height - 2 }
   if opts.alone then
     services.height = math.max(1, services.height)
   elseif beside then
@@ -48,10 +53,12 @@ function M.place(columns, lines, size, opts)
     main.height = height - math.max(5, math.floor(height / 3))
     services.row, services.height = row + main.height, height - main.height - 2
   end
+  services.height = math.max(1, services.height)
+  local inner = math.max(1, main.width - 2)
   return {
     beside = beside,
-    prompt = { row = row, col = col, width = main.width - 2, height = 1 },
-    grid = { row = row + 3, col = col, width = main.width - 2, height = math.max(1, main.height - 4) },
+    prompt = { row = row, col = col, width = inner, height = 1 },
+    grid = { row = row + 3, col = col, width = inner, height = math.max(1, main.height - 4) },
     services = services,
   }
 end

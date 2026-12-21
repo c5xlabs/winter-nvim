@@ -8,15 +8,15 @@ short: open, find a worktree, go there. `dashboard.position = "tab"` puts the sa
 panes in a tab of ordinary windows, for keeping the dashboard around.
 
 There is no window library: three panes that move, resize and close together are
-placed by one pure function, `M.layout`. The grid is two-dimensional, and
+placed by one pure function, `winter.dashboard.layout.place`. The grid is two-dimensional, and
 drawing one in a picker's list means overriding snacks internals, so the dashboard is
 not a picker. It copies the picker's behavior instead: where a key has a meaning in
 the pickers, it has the same one here unless the grid gives a reason not to.
 
 ## Look
 
-- The float takes its background, border, title and prompt from the `SnacksPicker*` groups, so a theme that styles the pickers styles it too. Without
-  snacks it has Neovim's own float colors.
+- The float takes its background, border, title and prompt from the `SnacksPicker*` groups, so a theme that styles
+  the pickers styles it too. Without snacks it has Neovim's own float colors.
 - In the grid only the selected cell is bright, repo names included, because the keys
   act on the cell; the rest of its row has a fainter tint.
 - The services pane has a selection of its own, a whole scope or one service, which

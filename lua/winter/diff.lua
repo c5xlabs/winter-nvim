@@ -121,7 +121,7 @@ local function dispatch(codediff, status, request, layout)
 end
 
 ---Open the diff of an environment.
----@param deps { config: Winter.Config, cli: winter.Cli }
+---@param deps { config: Winter.Config, cli: winter.Cli, find_root: fun(): string|nil }
 ---@param opts? { env?: string, repo?: string, mode?: string, base?: string, status?: table, root?: string } env defaults to "alpha", mode to `config.diff.mode`; `status` and `root` save reading them again
 function M.open(deps, opts)
   opts = opts or {}
@@ -131,7 +131,7 @@ function M.open(deps, opts)
     repo = opts.repo,
     mode = opts.mode or cfg.diff.mode or "branch",
     base = opts.base,
-    root = opts.root or require("winter.core.workspace").find_root_from_context(),
+    root = opts.root or deps.find_root(),
   }
   if not VALID_MODES[request.mode] then
     vim.notify(
@@ -167,13 +167,14 @@ end
 ---@param path string
 ---@param label string
 ---@param mode string "branch"|"uncommitted"|"staged"
----@param base string base revision of a branch diff
+---@param base string base revision of a branch diff, always given: a checkout outside
+--- the environments has no main branch in the status document
 function M.open_checkout(cfg, path, label, mode, base)
   local codediff = load_codediff()
   if not codediff then
     return
   end
-  local worktree = { { root = path, label = label, main_branch = "master" } }
+  local worktree = { { root = path, label = label } }
   local ok, err
   if mode == "branch" then
     ok, err = pcall(codediff.diff_repos, M.branch_specs(worktree, base), { layout = cfg.diff.layout })

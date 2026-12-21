@@ -59,6 +59,17 @@ function M.clients(opts)
   }
 end
 
+---What the diff and the terminal dashboard are given.
+---@param clients { cli: winter.Cli }
+---@return { config: Winter.Config, cli: winter.Cli, find_root: fun(): string|nil }
+function M.feature_deps(clients)
+  return {
+    config = M.config,
+    cli = clients.cli,
+    find_root = require("winter.core.workspace").find_root_from_context,
+  }
+end
+
 ---Switch Neovim into `path`, loading its session when there is one.
 ---@param path string absolute path of the worktree or checkout
 ---@param label? string for the notification; defaults to the path
@@ -97,14 +108,14 @@ function M.dashboard_deps(opts)
     find_root = require("winter.core.workspace").find_root_from_context,
     switch_to = M.switch_to,
     diff = function(diff_opts)
-      require("winter.diff").open({ config = M.config, cli = clients.cli }, diff_opts)
+      require("winter.diff").open(M.feature_deps(clients), diff_opts)
     end,
     diff_checkout = function(path, label, mode, base)
       require("winter.diff").open_checkout(M.config, path, label, mode, base)
     end,
     pick = pick,
     tui = function(on_quit)
-      require("winter.tui").open({ config = M.config, cli = clients.cli }, { on_quit = on_quit })
+      require("winter.tui").open(M.feature_deps(clients), { on_quit = on_quit })
     end,
   }
 end
@@ -137,7 +148,7 @@ end
 ---Open the cross-repo diff of an environment.
 ---@param opts? { env?: string, repo?: string, mode?: string, base?: string, winter_args?: string[] }
 function M.diff(opts)
-  require("winter.diff").open({ config = M.config, cli = M.clients(opts).cli }, opts)
+  require("winter.diff").open(M.feature_deps(M.clients(opts)), opts)
 end
 
 ---Toggle the dashboard.
@@ -149,10 +160,10 @@ end
 ---Toggle winter's own terminal dashboard in a float.
 ---@param opts? winter.InvocationOpts
 function M.tui(opts)
-  require("winter.tui").open({ config = M.config, cli = M.clients(opts).cli })
+  require("winter.tui").open(M.feature_deps(M.clients(opts)))
 end
 
----Read the dashboard's status again, when it is open. Fires
+---Read the dashboard's status again; nothing when it is closed. Fires
 --- `User WinterDashboardRefreshed` once drawn.
 function M.dashboard_refresh()
   require("winter.dashboard").refresh()
@@ -167,17 +178,9 @@ end
 ---Diff the dashboard's selection: its repo, or its whole environment.
 ---@param opts? { scope?: "repo"|"env", mode?: "branch"|"uncommitted"|"staged" }
 function M.dashboard_diff(opts)
-  opts = opts or {}
-  local sel = M.dashboard_selection()
-  if not sel or not sel.env then
-    vim.notify("winter.nvim: no environment selected in the dashboard", vim.log.levels.WARN)
-    return
+  if not require("winter.dashboard").diff_selection(opts) then
+    vim.notify("winter.nvim: nothing selected in an open dashboard", vim.log.levels.WARN)
   end
-  M.diff({
-    env = sel.env,
-    repo = (opts.scope or "repo") == "repo" and sel.repo or nil,
-    mode = opts.mode or "branch",
-  })
 end
 
 ---@deprecated Use `worktrees()`.

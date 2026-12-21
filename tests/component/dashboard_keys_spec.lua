@@ -35,10 +35,17 @@ T["diff keys diff the repo or its environment, against main, master or the previ
     expect.equality(deps.calls.diff[1][1].env, "beta")
     expect.equality(deps.calls.diff[1][1].root, board.ROOT)
     expect.equality(deps.calls.diff[1][1].status.environments[2].name, "beta")
-    -- A standalone has no environment: its own checkout is diffed against upstream.
+    -- A standalone has no environment and no main branch in the status: its own
+    -- checkout is diffed against the branch it tracks.
     go("canon")
     feed("d")
-    expect.equality(deps.calls.diff_checkout, { { board.ROOT .. "/canon", "canon", "uncommitted", "@{upstream}" } })
+    -- A source checkout is diffed against the main branch its worktrees report.
+    go("api")
+    feed("a")
+    expect.equality(deps.calls.diff_checkout, {
+      { board.ROOT .. "/canon", "canon", "uncommitted", "@{upstream}" },
+      { board.ROOT .. "/projects/api", "projects/api", "branch", "origin/main" },
+    })
     expect.equality(dashboard.is_open(), true)
   end, { config = { diff = { mode = "uncommitted" } } })
 end
@@ -222,17 +229,18 @@ T["? lists the keys of the pane, and goes with it"] = function()
   end)
 end
 
-T[":WinterDashboardDiff diffs the selection"] = function()
+T[":WinterDashboardDiff diffs the selection, with the status on screen"] = function()
   board.with("float", function(_, deps)
     go("betaapi")
-    local asked
-    board.stubbed(require("winter"), "diff", function(opts)
-      asked = opts
-    end, function()
-      vim.cmd("WinterDashboardDiff env staged")
-    end)
-    expect.equality(asked, { env = "beta", mode = "staged" })
-    expect.equality(deps.calls.diff, nil)
+    vim.cmd("WinterDashboardDiff env staged")
+    vim.cmd("WinterDashboardDiff")
+    local asked = vim.tbl_map(function(call)
+      return { call[1].env, call[1].repo or "env", call[1].mode, call[1].root, call[1].status ~= nil }
+    end, deps.calls.diff)
+    expect.equality(asked, {
+      { "beta", "env", "staged", board.ROOT, true },
+      { "beta", "api", "branch", board.ROOT, true },
+    })
   end)
 end
 

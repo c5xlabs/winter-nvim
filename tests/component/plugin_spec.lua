@@ -80,18 +80,22 @@ T["switching from the dashboard pins its workspace"] = function()
   expect.equality(pinned, "/ws")
 end
 
-T["dashboard_diff diffs the dashboard's selection"] = function()
+T["dashboard_diff diffs the dashboard's selection, and says so when it is closed"] = function()
   local winter = require("winter")
   local asked
-  board.with("float", function()
+  board.with("float", function(_, deps)
     board.feed("/betaapi<CR>")
-    board.stubbed(winter, "diff", function(opts)
-      asked = opts
-    end, function()
-      winter.dashboard_diff({ mode = "staged" })
-    end)
+    winter.dashboard_diff({ mode = "staged" })
+    asked = deps.calls.diff[1][1]
   end)
-  expect.equality(asked, { env = "beta", repo = "api", mode = "staged" })
+  expect.equality({ asked.env, asked.repo, asked.mode, asked.root }, { "beta", "api", "staged", board.ROOT })
+  local notes = {}
+  board.stubbed(vim, "notify", function(message)
+    notes[#notes + 1] = message
+  end, function()
+    winter.dashboard_diff()
+  end)
+  expect.equality(notes, { "winter.nvim: nothing selected in an open dashboard" })
 end
 
 T["the pickers say so outside a workspace"] = function()

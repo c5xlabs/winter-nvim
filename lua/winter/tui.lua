@@ -50,7 +50,7 @@ function M.close()
 end
 
 ---Toggle the dashboard.
----@param deps { config: Winter.Config, cli: winter.Cli }
+---@param deps { config: Winter.Config, cli: winter.Cli, find_root: fun(): string|nil }
 ---@param opts? { on_quit?: fun() } `on_quit` runs after the dashboard is quit cleanly,
 --- not when it fails or its window is closed some other way
 function M.open(deps, opts)
@@ -64,7 +64,7 @@ function M.open(deps, opts)
     end
   end
 
-  local root = require("winter.core.workspace").find_root_from_context()
+  local root = deps.find_root()
   if not root then
     vim.notify("winter.nvim: not inside a winter workspace", vim.log.levels.WARN)
     return

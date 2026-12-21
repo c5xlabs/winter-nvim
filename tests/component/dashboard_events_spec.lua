@@ -41,6 +41,30 @@ T["opening and reading the status are announced with the buffer"] = function()
   expect.equality(got.WinterDashboardRefreshed[1], { buf = buf })
 end
 
+T["the status is read again when coming back from outside, not between panes"] = function()
+  local closed_reads
+  board.with("float", function(dashboard, deps)
+    local function reads()
+      return #vim.tbl_filter(function(argv)
+        return table.concat(argv, " "):find("workspace status", 1, true) ~= nil
+      end, deps.runner.calls)
+    end
+    local opened = reads()
+    feed("<A-w>")
+    feed("<A-w>")
+    feed("<A-w>")
+    expect.equality(reads(), opened)
+    vim.cmd("tabnew")
+    vim.cmd("tabclose")
+    expect.equality(vim.bo.filetype, "winter_dashboard")
+    expect.equality(reads(), opened + 1)
+    dashboard.close()
+    dashboard.refresh()
+    closed_reads = reads() - opened - 1
+  end)
+  expect.equality(closed_reads, 0)
+end
+
 T["a change of selection is announced; a move past the edge is not"] = function()
   local got
   board.with("float", function()

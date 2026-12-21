@@ -1,7 +1,7 @@
 *winter.txt*  Neovim integration for winter workspaces
 
 Author:   Paul Gross <paul@grosscode.net>
-License:  MIT
+License:  FSL-1.1-ALv2 (see LICENSE)
 Homepage: https://github.com/paul-gross/winter-nvim
 
 ==============================================================================
@@ -24,8 +24,7 @@ CONTENTS                                                        *winter-contents
 INTRODUCTION                                                      *winter-intro*
 
 winter.nvim provides rich editor integration with winter workspaces
-(https://github.com/paul-gross/winter). Three integrated features are
-included:
+(https://github.com/paul-gross/winter). It includes:
 
   - Worktrees picker — snacks.nvim fuzzy-finder over every `<env>/<repo>`
     feature-environment worktree and standalone repository; jump Neovim's
@@ -36,6 +35,7 @@ included:
     levels down, with a mini dashboard preview.
   - Cross-repo diff viewer — aggregated multi-repo feature diff via
     paul-gross/codediff.nvim with branch/uncommitted/staged variants.
+  - winter's own terminal dashboard (`:Winter tui`) in a float.
 
 Data for the worktrees picker is sourced by shelling out to: >
   winter [global-args] workspace inspect worktrees --json
@@ -179,6 +179,10 @@ Default configuration: >lua
       layout = nil,                        -- string | nil
     },
 
+    -- Where :WinterWorkspaces looks: below each directory, at most `depth`
+    -- levels down.
+    workspaces = { dirs = { "~" }, depth = 4 },
+
     -- Dashboard options.
     dashboard = {
       -- "float" over the editor, or "tab" for a tab of ordinary windows.
@@ -235,10 +239,22 @@ COMMANDS                                                        *winter-commands
   Subcommands:
     worktrees [winter-args...]        Open the worktrees picker (see |:WinterWorktrees|)
     diff [env] [--repo n] [args...]   Open the cross-repo diff viewer (see |:WinterDiff|)
+    workspaces                        Find a workspace (see |:WinterWorkspaces|)
+    diff [env] [--repo n] [args...]   (as above)
     dashboard [winter-args...]        Toggle the dashboard (see |:WinterDashboard|)
+    tui [winter-args...]              Toggle winter's own terminal dashboard in
+                                      a float; quitting it from the dashboard's
+                                      `T` comes back to the dashboard
     refresh                           Refresh the dashboard (see |:WinterRefresh|)
 
   Unknown subcommand: emits an ERROR notification listing available subcommands.
+
+                                                             *:WinterWorkspaces*
+:WinterWorkspaces
+  Find every winter workspace under `workspaces.dirs`, at most
+  `workspaces.depth` levels down, and switch to the one picked. The preview is
+  a small dashboard of the highlighted workspace: a heatmap of its
+  environments, the checkouts that need attention, and recent commits.
 
   Examples: >
     :Winter                      " opens worktrees picker
@@ -323,24 +339,27 @@ Dashboard keymaps (buffer-local):
   `<C-f>` `<C-b>`      Scroll the services
   `<A-p>` `<A-m>`      Hide the services, maximize
   `?` `<C-/>` `<C-S-/>`  List the keys (with Ctrl also while typing)
-
-In the services pane, up and down select an environment or one service:
-  `u`                Start it (winter workspace service up)
-  `d`                Stop it
-  `r` `R`              Restart it
   `<Tab>` `<S-Tab>`    Next, previous match, or row without a search
   `<C-n>` `n`          Next match (`<C-n>` also while typing)
   `<C-S-n>` `<C-p>` `N`  Previous match
-  `<CR>` `o`           Change directory to the selection
+  `<Down>` `<Up>`      Next, previous match, in the search box
+  `<CR>` `o`           Change directory to the selection (also a double click)
   `d` `D`              Diff the repo / whole environment (config.diff.mode)
-  `a` `A`              ... against origin/<main_branch>
+  `a` `A`              ... against origin/<main_branch> (a standalone or the
+                     workspace repo: against the branch it tracks)
   `s` `S`              ... against origin/master
   `e` `E`              ... against HEAD~1
   `f` `gr` `gl`          Find files, grep, git log
   `y`                Yank the path
   `r`                Refresh
   `T`                Open winter's own terminal dashboard (:Winter tui)
-  `q` `<Esc>`          Close (while typing, `<Esc>` only ends insert mode)
+  `q` `<Esc>`          Close (while typing, `<Esc>` only ends insert mode, and
+                     `<C-c>` closes)
+
+In the services pane, up and down select an environment or one service:
+  `u`                Start it (winter workspace service up)
+  `d`                Stop it
+  `r` `R`              Restart it
 
 Set `dashboard.keys` to change them: each key takes an action name from
 winter.dashboard.actions, a function `fun(sel, ctx)`, or `false` to unmap it.
@@ -358,12 +377,13 @@ For uncommitted or staged diff variants, use |:WinterDashboardDiff|.
   Tab-completes scope and mode values.
 
 Dashboard state colors:                               *winter-dashboard-colors*
-  green   (+N)         commits ahead of upstream          WinterDashAhead
-  yellow  (-N)         commits behind upstream            WinterDashBehind
+  green   (+N)         commits ahead of main              WinterDashAhead
+  yellow  (-N)         commits behind main                WinterDashBehind
   red     (N files)    uncommitted working-tree changes   WinterDashDirty
   cyan    ([+A,-B])    tracking branch diverged           WinterDashDiverged
   orange  ([+])        unborn upstream (no tracking ref)  WinterDashUnborn
   dim     (·)          clean — zero ahead/behind/dirty    WinterDashClean
+  Environment badges (extensions) are drawn in WinterDashBadge.
 
 All groups link to standard Neovim groups via `default = true`; your
 colorscheme overrides them naturally.
@@ -431,7 +451,16 @@ LUA API                                                            *winter-api*
                                                     *winter.dashboard_refresh()*
 `require("winter").dashboard_refresh()`
   Trigger an immediate async refresh of the dashboard if it is open.
-  No-op if the dashboard buffer/window is not visible.
+  No-op when it is closed.
+
+                                                      *winter.workspaces()*
+`require("winter").workspaces()`
+  Open the workspaces picker. See |:WinterWorkspaces|.
+
+                                                             *winter.tui()*
+`require("winter").tui({opts})`
+  Toggle winter's own terminal dashboard in a float. `opts.winter_args`
+  overrides `config.winter_args` for this call.
 
                                                     *winter.dashboard_selection()*
 `require("winter").dashboard_selection()`
@@ -446,6 +475,8 @@ LUA API                                                            *winter-api*
     `scope` ("repo"|"env") — whether to diff the selected repo or the whole env
                              (default "repo").
     `mode` (string)        — "branch" | "uncommitted" | "staged" (default "branch").
+  The diff uses the status already on screen. Warns when the dashboard is
+  closed or has nothing selected.
 
                                                           *winter.switch_to()*
 `require("winter").switch_to({path}, {label})`

@@ -7,7 +7,7 @@ M.board_status = {
   environments = {
     {
       name = "alpha",
-      worktrees = { { repo = "api" }, { repo = "web", dirty = 1 } },
+      worktrees = { { repo = "api", main_branch = "main" }, { repo = "web", dirty = 1 } },
     },
     {
       name = "beta",
