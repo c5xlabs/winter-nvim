@@ -2,6 +2,13 @@
 
 <p align="center">Your whole Winter workspace, inside Neovim</p>
 
+<p align="center">
+  <a href="https://github.com/user-attachments/assets/27d824b9-5773-4ac1-854b-e439538e38ab">
+    <img src="https://github.com/user-attachments/assets/94d2dff4-f37e-476e-8fac-e5bf01f4b632" alt="A tour of winter.nvim: search the dashboard for a worktree, step through one diff of a fix across two repositories, start and stop services, open Winter's own dashboard, and jump to a worktree from the picker. Opens the video." width="840">
+    <br>▶ Watch the video
+  </a>
+</p>
+
 winter.nvim brings a [Winter](https://github.com/c5xlabs/winter) workspace into Neovim. One dashboard shows every
 worktree in every environment, with its git state and the services running beside it. Find any of them in a few keys,
 switch to it, or open one diff of everything a feature changes across your repositories.
