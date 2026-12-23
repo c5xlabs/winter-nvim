@@ -1,4 +1,4 @@
-# Verifying winter.nvim
+# Verifying winter-nvim
 
 The verification methods for a change to this repository.
 
