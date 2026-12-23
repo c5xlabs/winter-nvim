@@ -1,34 +1,29 @@
-# Contributing to winter.nvim
+# Contributing
 
-Commit format, issue footers and delivery follow the workspace's contributing conventions. This file routes to what is
-particular to this repository.
+## Read first
 
-## Read before changing
+- [context/patterns.md](./context/patterns.md): adding a feature, an action, a config option, or a seam to the outside
+  world, or changing what the README or the help says
+- [context/dashboard-windows.md](./context/dashboard-windows.md): changing how the dashboard's panes look, move, take
+  focus, or close
+- [context/verification/index.md](./context/verification/index.md): planning how a change will be verified, or verifying
+  it
 
-| File                                                           | Read when…                                                                   |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| [context/patterns.md](./context/patterns.md)                   | …adding a feature, an action, a config option or a seam to the outside world |
-| [context/dashboard-windows.md](./context/dashboard-windows.md) | …changing how the dashboard's panes look, move, take focus or close          |
+## Delivery
 
-## Verifying a change
+- **Landing**: pull request, with bypass. Maintainers push to `master` directly, since few people write here; everyone
+  else opens a pull request.
+- **History**: linear and rebased, so each commit is one complete change. GitHub does not protect `master`.
+- **Required checks**: none enforced by GitHub. The `Lint` job and the `Test` jobs, on stable and nightly Neovim, run on
+  every push and pull request; a maintainer runs the same checks before pushing.
 
-### Commands
+## Commit messages
 
-| Id                           | Command     | Covers                                                              |
-| ---------------------------- | ----------- | ------------------------------------------------------------------- |
-| `winter-nvim:unit-test`      | `make test` | `tests/unit/`: the pure modules — status, grid, layout, search, CLI |
-| `winter-nvim:component-test` | `make test` | `tests/component/`: the dashboard and the commands, driven by keys  |
-| `winter-nvim:lint`           | `make lint` | stylua and luacheck, when installed                                 |
+Conventional Commits with the scope `winter-nvim`.
 
-### Manual testing
+## Checks
 
-| Id                          | How                                                                                                                                                                                               |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `winter-nvim:manual-picker` | In a Neovim with snacks.nvim and a winter workspace, open `:WinterWorktrees` and `:WinterWorkspaces`: items list with status, previews show, `<CR>` switches. The specs do not cover the pickers. |
-
-### Tools
-
-| Tool                      | Use                                                                                           |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `tests/support/fakes.lua` | A runner answering from canned routes, deferred replies included, so no spec starts a process |
-| `tests/support/board.lua` | Opens the dashboard on fake clients and records what it asked of them                         |
+A change passes the verification methods in [context/verification/matrix.md](./context/verification/matrix.md) before it
+lands. Those methods follow winter-canon's
+[verifiability matrix](https://github.com/c5xlabs/winter-canon/blob/master/verifiability-matrix.md) convention, which
+governs how a repository declares them.

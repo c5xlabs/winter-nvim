@@ -2,6 +2,24 @@
 
 The conventions every module follows. Read before adding a feature, an action or a seam.
 
+## Layout
+
+```
+lua/winter/
+  init.lua, config.lua   public API and composition root; defaults and validation
+  core/                  the outside world: process, cli (command spellings), git,
+                         workspace (root discovery), session (switching directory)
+  status/                the status document, and how a checkout's state is written
+  ui/                    canvas, highlights, cursor, help, keeping global keys out
+  dashboard/             controller (init), sources, grid, navigation, search (with
+                         fuzzy matching), services, layout, view (windows), paint,
+                         keymaps, actions
+  pickers/               worktrees and workspaces pickers
+  diff.lua, tui.lua      codediff adapter; winter's own dashboard in a float
+  health.lua             :checkhealth winter
+plugin/winter.lua        guards and user commands
+```
+
 ## Composition root and injected clients
 
 `lua/winter/init.lua` builds the clients from the config — `winter.core.cli.new({ cmd, args })`
@@ -44,6 +62,8 @@ component specs that press real keys.
 - Dashboard actions are a registry (`dashboard/actions.lua`): `fun(sel, ctx)`, bound by name in
   `default_keys`/`default_service_keys` or by a user's `dashboard.keys`/`service_keys`, which
   also take functions and `false`. Actions reach the dashboard only through `ctx`.
+- A new feature is a module with an `open(deps)` entry point, a function in `init.lua` that builds
+  its `deps`, and a `:Winter <feature>` subcommand in `plugin/winter.lua`.
 - Tunables live in `config.lua` with defaults and validation, and are passed down: refresh
   intervals, column widths, the services pane's size and placement, shading, title.
 
@@ -70,6 +90,12 @@ leave a bare `.winter/` in environments, which does not count.
 ## CLI contract
 
 The fields the plugin reads are listed where they are read: the status document's in `winter.status.document`, the
-worktrees list's and the services document's in `winter.core.cli`. The workspace documents the status contract under
-its Python spelling, `winter ws status`, at `workspace:/context/winter/cli/usage/ws/status.md`; the plugin reads the
-Rust spelling with the same fields. Re-verify those lists when the CLI schema changes.
+worktrees list's and the services document's in `winter.core.cli`. `winter workspace context status` documents the
+status contract; a Python tree's `winter ws status` has the same fields. Re-verify those lists when the CLI schema changes.
+
+## README and help
+
+The README is the front page: what the plugin does, how to install it, and a first use. `doc/winter.txt` is the
+reference, written by hand: every command, key, option, event, status color and Lua function, and where the data
+comes from. A change to any of those updates the help in the same commit, and the README only when it says something
+about it.
