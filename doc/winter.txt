@@ -24,7 +24,7 @@ CONTENTS                                               *winter* *winter-contents
 ==============================================================================
 INTRODUCTION                                                      *winter-intro*
 
-winter.nvim brings a winter workspace (https://github.com/c5xlabs/winter) into
+winter-nvim brings a winter workspace (https://github.com/c5xlabs/winter) into
 Neovim. It includes:
 
   - Workspaces picker — find every winter workspace on the machine, with a
@@ -86,7 +86,7 @@ With packer.nvim: >lua
   }
 <
 
-winter.nvim maps no key to open its views, except the one named in
+winter-nvim maps no key to open its views, except the one named in
 `keymaps.open`. To map them yourself: >lua
   vim.keymap.set("n", "<leader>fw", "<cmd>WinterWorktrees<cr>",
     { desc = "Winter: find workspace" })
@@ -240,7 +240,7 @@ COMMANDS                                                        *winter-commands
 
                                                                         *:Winter*
 :Winter [subcommand] [winter-args...]
-  Umbrella dispatcher for all winter.nvim integrations. With no arguments,
+  Umbrella dispatcher for all winter-nvim integrations. With no arguments,
   defaults to the worktrees picker. Tab-completes available subcommands.
 
   Subcommands:
@@ -314,7 +314,7 @@ winter to verify it is available. Degrades to a clean ERROR notify when absent.
 
 codediff computes the diffs itself, from the worktrees and the revisions it is
 given. Its explorer has its own keymaps (next and previous hunk, next and
-previous file, the file list), syntax highlighting, and staging; winter.nvim
+previous file, the file list), syntax highlighting, and staging; winter-nvim
 adds no keymaps or commands to it. Use the event to react to a diff opening.
 
 ==============================================================================
@@ -599,7 +599,7 @@ LUA API                                                            *winter-api*
 ==============================================================================
 SESSION BEHAVIOUR                                              *winter-sessions*
 
-By default, winter.nvim only LOADS existing sessions — it never creates them
+By default, winter-nvim only LOADS existing sessions — it never creates them
 automatically. |winter.switch_to()| applies the following algorithm:
 
 1. If `create_sessions = true`: save the current session before leaving, but

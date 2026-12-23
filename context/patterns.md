@@ -1,4 +1,4 @@
-# winter.nvim — plugin patterns
+# winter-nvim — plugin patterns
 
 The conventions every module follows. Read before adding a feature, an action or a seam.
 
