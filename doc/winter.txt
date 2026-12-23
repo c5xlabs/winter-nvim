@@ -2,10 +2,10 @@
 
 Author:   Paul Gross <paul@grosscode.net>
 License:  FSL-1.1-ALv2 (see LICENSE)
-Homepage: https://github.com/paul-gross/winter-nvim
+Homepage: https://github.com/c5xlabs/winter-nvim
 
 ==============================================================================
-CONTENTS                                                        *winter-contents*
+CONTENTS                                               *winter* *winter-contents*
 
   1. Introduction ..................................... |winter-intro|
   2. Requirements ..................................... |winter-requirements|
@@ -13,58 +13,42 @@ CONTENTS                                                        *winter-contents
   4. Setup ............................................ |winter-setup|
   5. Configuration .................................... |winter-config|
   6. Commands ......................................... |winter-commands|
-  7. Diff viewer ....................................... |winter-diff|
+  7. Diff viewer ...................................... |winter-diff|
   8. Dashboard ........................................ |winter-dashboard|
-  9. Lua API ........................................... |winter-api|
+  9. Lua API .......................................... |winter-api|
  10. Session behaviour ................................ |winter-sessions|
  11. Picker keymaps ................................... |winter-picker-keys|
  12. Health check ..................................... |winter-health|
- 13. Development ...................................... |winter-development|
+ 13. Where the data comes from ........................ |winter-data|
 
 ==============================================================================
 INTRODUCTION                                                      *winter-intro*
 
-winter.nvim provides rich editor integration with winter workspaces
-(https://github.com/paul-gross/winter). It includes:
+winter.nvim brings a winter workspace (https://github.com/c5xlabs/winter) into
+Neovim. It includes:
 
-  - Worktrees picker — snacks.nvim fuzzy-finder over every `<env>/<repo>`
-    feature-environment worktree and standalone repository; jump Neovim's
-    working directory into it, restoring a saved session if one exists.
-  - Workspace status dashboard — every standalone and feature worktree, a
-    search box, and service states.
-  - Workspaces picker (`:WinterWorkspaces`) — find every winter workspace under
-    `workspaces.dirs` (default { "~" }), at most `workspaces.depth` (default 4)
-    levels down, with a mini dashboard preview.
-  - Cross-repo diff viewer — aggregated multi-repo feature diff via
-    paul-gross/codediff.nvim with branch/uncommitted/staged variants.
-  - winter's own terminal dashboard (`:Winter tui`) in a float.
-
-Data for the worktrees picker is sourced by shelling out to: >
-  winter [global-args] workspace inspect worktrees --json
-<
-The command returns a JSON array of worktree descriptors; each element has
-these keys: `kind` ("worktree" or "standalone"), `env`, `repo`, `name`,
-`label`, and `path` (absolute). The `label` field (e.g. "alpha/winter" or
-"winter-context") is what the fuzzy matcher operates on.
-
-The dashboard calls `winter workspace status --json` asynchronously, parses the
-result, and renders the env×repo grid in a persistent `nofile` buffer.
-
-When invoked outside of a winter workspace (no `.winter/config.toml`
-ancestor found), the plugin emits: >
-  winter.nvim: not inside a winter workspace
-<
-and returns without opening a picker or raising an error.
+  - Workspaces picker — find every winter workspace on the machine, with a
+    small dashboard of the highlighted one as preview: |:WinterWorkspaces|.
+  - Worktrees picker — a snacks.nvim fuzzy finder over every `<env>/<repo>`
+    worktree, every standalone repository and the workspace itself; it changes
+    Neovim's working directory to the one picked, restoring a saved session if
+    one exists: |:WinterWorktrees|.
+  - Dashboard — the state of every worktree and standalone repository, a
+    search box that jumps to any of them, and the services:
+    |winter-dashboard|.
+  - Cross-repo diff viewer — the changes of one environment in all of its
+    repositories, through paul-gross/codediff.nvim: |winter-diff|.
+  - winter's own terminal dashboard in a float: `:Winter tui`.
 
 ==============================================================================
 REQUIREMENTS                                                *winter-requirements*
 
   - Neovim >= 0.10  (vim.system, used to invoke the winter CLI, requires 0.10)
-  - folke/snacks.nvim  (https://github.com/folke/snacks.nvim) — required
-    (pickers)
-  - winter CLI (https://github.com/paul-gross/winter) — required: the Rust
+  - folke/snacks.nvim  (https://github.com/folke/snacks.nvim) — required, for
+    the pickers and `:Winter tui`
+  - winter CLI (https://github.com/c5xlabs/winter) — required: the Rust
     CLI on PATH, or a Python source tree through `--winter=PATH`
-    (see |:WinterWorktrees|)
+    (see |winter-args|)
   - paul-gross/codediff.nvim (optional — required for :WinterDiff and dashboard
     quick-diffs; https://github.com/paul-gross/codediff.nvim)
 
@@ -75,7 +59,7 @@ INSTALLATION                                                *winter-installation
 
 With lazy.nvim: >lua
   {
-    "paul-gross/winter-nvim",
+    "c5xlabs/winter-nvim",
     dependencies = {
       "folke/snacks.nvim",           -- required
       "paul-gross/codediff.nvim",    -- optional (diff features)
@@ -91,7 +75,7 @@ With lazy.nvim: >lua
 
 With packer.nvim: >lua
   use {
-    "paul-gross/winter-nvim",
+    "c5xlabs/winter-nvim",
     requires = {
       "folke/snacks.nvim",           -- required
       "paul-gross/codediff.nvim",    -- optional (diff features)
@@ -102,6 +86,14 @@ With packer.nvim: >lua
   }
 <
 
+winter.nvim maps no key to open its views, except the one named in
+`keymaps.open`. To map them yourself: >lua
+  vim.keymap.set("n", "<leader>fw", "<cmd>WinterWorktrees<cr>",
+    { desc = "Winter: find workspace" })
+  vim.keymap.set("n", "<leader>fd", "<cmd>WinterDashboard<cr>",
+    { desc = "Winter: workspace dashboard" })
+<
+
 ==============================================================================
 SETUP                                                             *winter-setup*
 
@@ -110,7 +102,6 @@ All fields are optional; unspecified fields inherit their defaults. >lua
 
   require("winter").setup({
     winter_cmd  = "winter",
-    winter_args = { "--winter=/home/me/ws/alpha/winter" },
     picker      = { layout = "ivy" },
     use_sessions = true,
     session_dir = vim.fn.stdpath("state") .. "/winter-nvim/sessions",
@@ -159,7 +150,7 @@ Default configuration: >lua
 
     -- Options for the snacks.nvim picker window.
     picker = {
-      -- snacks.nvim layout name passed to Snacks.picker().
+      -- snacks.nvim layout name, such as "default", "ivy" or "telescope".
       -- nil uses the snacks default layout.
       layout = nil,                        -- string | nil
     },
@@ -183,8 +174,8 @@ Default configuration: >lua
       layout = nil,                        -- string | nil
     },
 
-    -- Where :WinterWorkspaces looks: below each directory, at most `depth`
-    -- levels down.
+    -- Where :WinterWorkspaces looks: below each directory, with the workspace
+    -- itself at most `depth` levels down.
     workspaces = { dirs = { "~" }, depth = 4 },
 
     -- Dashboard options.
@@ -227,10 +218,17 @@ COMMANDS                                                        *winter-commands
                                                               *:WinterWorktrees*
 :WinterWorktrees [winter-args...]                              *winter-worktrees*
   Open the winter worktrees picker. Any arguments passed to the command are
-  used as the global winter args for that single invocation, overriding
-  `config.winter_args`. `--winter=PATH` runs a Python winter source tree:
+  used as the global winter args for that single invocation (|winter-args|).
+
+                                                                 *winter-args*
+  Every command that takes `[winter-args...]` passes them to the winter CLI
+  for that one invocation, overriding `config.winter_args`. `--winter=PATH`
+  runs a Python winter source tree. `:WinterDiff` takes its first argument as
+  the environment, so name one before them:
 >
     :WinterWorktrees --winter=/home/me/ws/alpha/winter
+    :Winter worktrees --winter=/home/me/ws/alpha/winter
+    :WinterDiff beta --winter=/home/me/ws/alpha/winter
 <
   The plugin ensures `--winter=PATH` is ordered immediately after the
   executable name (before the subcommand), as required by the winter wrapper.
@@ -257,13 +255,6 @@ COMMANDS                                                        *winter-commands
 
   Unknown subcommand: emits an ERROR notification listing available subcommands.
 
-                                                             *:WinterWorkspaces*
-:WinterWorkspaces
-  Find every winter workspace under `workspaces.dirs`, at most
-  `workspaces.depth` levels down, and switch to the one picked. The preview is
-  a small dashboard of the highlighted workspace: a heatmap of its
-  environments, the checkouts that need attention, and recent commits.
-
   Examples: >
     :Winter                      " opens worktrees picker
     :Winter worktrees            " same
@@ -272,6 +263,17 @@ COMMANDS                                                        *winter-commands
     :Winter dashboard            " toggle dashboard
     :Winter worktrees --winter=/home/me/ws/alpha/winter
 <
+
+                                                             *:WinterWorkspaces*
+:WinterWorkspaces
+  Find every winter workspace under `workspaces.dirs`, at most
+  `workspaces.depth` levels down, and switch to the one picked. The preview is
+  a small dashboard of the highlighted workspace: a heatmap of its
+  environments, the checkouts that need attention, and recent commits.
+
+  A workspace is a directory with a `.winter/config.toml`. Hidden
+  directories, `node_modules` and `target` are skipped, and so is a workspace
+  inside another one.
 
 ==============================================================================
 DIFF VIEWER                                                        *winter-diff*
@@ -310,36 +312,60 @@ winter to verify it is available. Degrades to a clean ERROR notify when absent.
   A `User WinterDiffOpened` autocmd fires after dispatch with
   `data = { env, repo, mode }`.
 
-codediff's explorer provides its own navigation keymaps (next/prev hunk, file
-list, etc.). winter.nvim does not impose buffer-local commands.
+codediff computes the diffs itself, from the worktrees and the revisions it is
+given. Its explorer has its own keymaps (next and previous hunk, next and
+previous file, the file list), syntax highlighting, and staging; winter.nvim
+adds no keymaps or commands to it. Use the event to react to a diff opening.
 
 ==============================================================================
 DASHBOARD                                                      *winter-dashboard*
 
                                                              *:WinterDashboard*
 :WinterDashboard [winter-args...]
-  Toggle the workspace status dashboard: a search box, standalone and feature
-  repositories with their git status, and service states. `<A-w>` cycles
-  through the panes, and `<C-w>` with `h` `j` `k` `l` moves between them.
-  Going to a window behind, or closing any pane, closes the dashboard. With
-  `dashboard.position = "tab"` the panes are ordinary windows in a tab of
-  their own.
+  Toggle the workspace status dashboard. On the left is a search line over the
+  grid: the standalone repositories with their latest commits, then the
+  feature repositories, a row for each repository and a column for each
+  environment. On the right are the services, or below on a narrow screen
+  (`dashboard.services.beside_from`).
 
-  It opens on the grid. `/` starts a new search, `i` carries on with the last
-  one. Type parts of an environment and repo: `betacontext` finds
-  beta/winter-context. `<CR>` goes to the grid (on the match, if found);
-  `<CR>` there goes to the selection. `<Esc>` stays in the box in normal
-  mode, to edit the search with `dd` and so on.
+  `<A-w>` cycles through the panes, and `<C-w>` with `h` `j` `k` `l` moves
+  between them. Going to a window behind, or closing any pane, closes the
+  dashboard; a diff opens in its own tab and leaves the dashboard where it
+  was. With `dashboard.position = "tab"` the panes are ordinary windows in a
+  tab of their own, to keep around next to your code.
+
+Selecting:                                          *winter-dashboard-selection*
+  Environment names, repo names and standalones can be selected like the cells
+  of the grid. On an environment name, `d` diffs the whole environment. A repo
+  name stands for its source checkout, whose state follows the name unless it
+  is clean.
+
+Searching:                                             *winter-dashboard-search*
+  The dashboard opens on the grid. `/` starts a new search, and `i` carries on
+  with the last one. Type parts of an environment and repo: `betacontext`
+  finds beta/winter-context. The best match is selected first; `<Tab>` and the
+  other next-match keys then go through the rest from top to bottom, left to
+  right.
+
+  In the box, `<CR>` only ever goes to the grid, on the match if there is one;
+  `<CR>` there goes to the selection. `<Esc>` stays in the box in normal mode,
+  to edit the search with `dd`, `cw` and so on.
 
                                                                *:WinterRefresh*
 :WinterRefresh
   Trigger an immediate async refresh of the dashboard. No-op with a notify if
   the dashboard window is not open.
 
-Dashboard keymaps (buffer-local):
+Dashboard keymaps (buffer-local):                        *winter-dashboard-keys*
+  Keys that type nothing, such as `<C-…>` and `<CR>`, work in the search box
+  too. Your global normal-mode mappings are switched off in the dashboard,
+  except those that run winter's commands or stand for a single other key; add
+  one to `dashboard.keys` to have it there.
+
   `<C-h/j/k/l>`      Move between cells while typing; in the grid only when
                      it floats (in a tab they are left to window mappings)
-  `h` `j` `k` `l`        Move between cells; other motions work too
+  `h` `j` `k` `l`          Move between cells, as the arrows do; other motions work
+                     too
   `/`                Start a new search (goes back, in the box's normal mode)
   `i`                Carry on with the search
   `<C-e>` `<C-y>`      One row down, up, also while typing
@@ -347,11 +373,13 @@ Dashboard keymaps (buffer-local):
   `gg` `G`             First, last row
   `<C-Up>` `<C-Down>`  Older, newer search
   `<C-f>` `<C-b>`      Scroll the services
-  `<A-p>` `<A-m>`      Hide the services, maximize
+  `<A-p>` `<A-m>`      Hide the services, maximize (only when it floats)
   `?` `<C-/>` `<C-S-/>`  List the keys (with Ctrl also while typing)
-  `<Tab>` `<S-Tab>`    Next, previous match, or row without a search
+  `<Tab>` `<S-Tab>`    Next, previous match, or row without a search (also with
+                     Ctrl)
   `<C-n>` `n`          Next match (`<C-n>` also while typing)
-  `<C-S-n>` `<C-p>` `N`  Previous match
+  `<C-S-n>` `<C-p>` `N`  Previous match (`<C-p>` for terminals that cannot send
+                     `<C-S-n>`)
   `<Down>` `<Up>`      Next, previous match, in the search box
   `<CR>` `o`           Change directory to the selection (also a double click)
   `d` `D`              Diff the repo / whole environment (config.diff.mode)
@@ -366,17 +394,55 @@ Dashboard keymaps (buffer-local):
   `q` `<Esc>`          Close (while typing, `<Esc>` only ends insert mode, and
                      `<C-c>` closes)
 
-In the services pane, up and down select an environment or one service:
-  `u`                Start it (winter workspace service up)
-  `d`                Stop it
-  `r` `R`              Restart it
+Services:                                            *winter-dashboard-services*
+  In the services pane, `j` `k` and the other up and down keys select a whole
+  environment or one of its services, and these act on it:
 
-Set `dashboard.keys` to change them: each key takes an action name from
-winter.dashboard.actions, a function `fun(sel, ctx)`, or `false` to unmap it.
-`dashboard.service_keys` does the same in the services pane, where `sel` is the
-selected `{ env, service? }`.
+  `u`                Start it (`winter workspace service up`)
+  `d`                Stop it (`winter workspace service down`)
+  `r` `R`              Restart it (`winter workspace service restart`)
 
-For uncommitted or staged diff variants, use |:WinterDashboardDiff|.
+  Until you go into the pane, its selection follows the environment selected
+  in the grid. A notification says when a command starts and how it ended.
+
+Changing the keys:                               *winter-dashboard-custom-keys*
+  In `dashboard.keys`, each key takes an action name, a function, or `false`
+  to unmap it: >lua
+
+  dashboard = {
+    keys = {
+      ["<c-g>"] = "grep",
+      gs = function(sel, ctx)
+        ctx.close()
+        vim.cmd("!git -C " .. vim.fn.shellescape(sel.path) .. " status")
+      end,
+      T = false,
+    },
+  },
+<
+  `sel` has `kind`, `env`, `repo`, `label` and `path`.
+  `dashboard.service_keys` does the same in the services pane, where `sel` is
+  `{ env, service? }`. lua/winter/dashboard/actions.lua lists the action names
+  and what `ctx` holds.
+
+Diffs:                                                  *winter-dashboard-diffs*
+  `d` and `D` use `config.diff.mode`. The other diff keys compare commits with
+  a fixed base, whatever the mode:
+
+  Repo  Environment  Base ~
+  `d`     `D`            `config.diff.mode` (default: origin/<main_branch>)
+  `a`     `A`            origin/<main_branch>
+  `s`     `S`            origin/master
+  `e`     `E`            HEAD~1
+
+  Outside an environment, `d` and `a` need another base for a branch diff. A
+  repo name compares its source checkout with the main branch its worktrees
+  report. A standalone and the workspace repo compare with the branch they
+  track, since the status names no main branch for them.
+
+  Diffs open in a new codediff tab, as |:WinterDiff| does, from the status
+  already on screen, so nothing is read again. For uncommitted or staged
+  changes whatever the mode, use |:WinterDashboardDiff|.
 
                                                         *:WinterDashboardDiff*
 :WinterDashboardDiff [scope] [mode]
@@ -384,7 +450,15 @@ For uncommitted or staged diff variants, use |:WinterDashboardDiff|.
   `scope` — "repo" (default) or "env"
   `mode`  — "branch" (default), "uncommitted", or "staged"
 
-  Tab-completes scope and mode values.
+  Tab-completes scope and mode values. "staged" opens the uncommitted
+  explorer, as |:WinterDiff| does.
+
+  Examples: >
+    :WinterDashboardDiff                   " repo, branch mode
+    :WinterDashboardDiff env               " environment, branch mode
+    :WinterDashboardDiff repo uncommitted
+    :WinterDashboardDiff env staged
+<
 
 Dashboard state colors:                               *winter-dashboard-colors*
   green   (+N)         commits ahead of main              WinterDashAhead
@@ -393,10 +467,16 @@ Dashboard state colors:                               *winter-dashboard-colors*
   cyan    ([+A,-B])    tracking branch diverged           WinterDashDiverged
   orange  ([+])        unborn upstream (no tracking ref)  WinterDashUnborn
   dim     (·)          clean — zero ahead/behind/dirty    WinterDashClean
-  Environment badges (extensions) are drawn in WinterDashBadge.
 
-All groups link to standard Neovim groups via `default = true`; your
-colorscheme overrides them naturally.
+  Before an environment's name, a mark says how many of its services run:
+  ● all, ◐ some, ○ none, — unknown. After the name come the badges its
+  extensions give it, in WinterDashBadge, which links to `Special`. A pinned
+  repository has a pin in the same group before its name.
+
+  Every group is defined with `default = true`, so your colorscheme or config
+  overrides it. The groups above link to standard ones, except
+  WinterDashUnborn, a fixed orange. lua/winter/ui/highlights.lua lists the
+  groups for the rest of the dashboard, such as its headers and selection.
 
 Dashboard events:                                     *winter-dashboard-events*
   User WinterDashboardOpened
@@ -410,6 +490,16 @@ Dashboard events:                                     *winter-dashboard-events*
   User WinterDashboardSelectionChanged
     Fired when the virtual selection moves to a new cell (not on every redraw).
     data = { buf, selection = { kind, env, repo, label, path } }
+
+  Example: >lua
+    vim.api.nvim_create_autocmd("User", {
+      pattern = "WinterDashboard*",
+      callback = function(ev)
+        -- ev.data.buf is always set; ev.data.selection only for
+        -- WinterDashboardSelectionChanged.
+      end,
+    })
+<
 
 Dashboard scope note:                                 *winter-dashboard-scope*
   The dashboard reads; it does not fetch, pull, push or merge. Press `T` for
@@ -429,7 +519,8 @@ LUA API                                                            *winter-api*
   driven by a native async finder: it opens immediately with a loading
   indicator and fetches `winter [global_args] workspace inspect worktrees
   --json` off the UI thread (via `vim.system(…, on_exit)`), populating when
-  the CLI returns — the editor is never frozen. Selecting an entry calls |winter.switch_to()|.
+  the CLI returns — the editor is never frozen. Selecting an entry calls
+  |winter.switch_to()|.
 
   `opts` is an optional table:
     `winter_args` (string[]) — override `config.winter_args` for this call only.
@@ -451,7 +542,13 @@ LUA API                                                            *winter-api*
     `winter_args` (string[]) — override `config.winter_args` for this call.
     `base` (string)          — base of a branch diff instead of
                                origin/<main_branch>, e.g. "HEAD~1".
-    `status` (table)         — pre-parsed ws status JSON (skips CLI refetch).
+    `status` (table)         — a parsed status document, to skip reading it.
+
+  Examples: >lua
+    require("winter").diff({ env = "beta", mode = "uncommitted" })
+    require("winter").diff({ env = "beta", repo = "winter" })
+    require("winter").diff({ env = "beta", base = "HEAD~1" })
+<
 
                                                     *winter.dashboard()*
 `require("winter").dashboard({opts})`
@@ -495,7 +592,9 @@ LUA API                                                            *winter-api*
 `require("winter").switch_to({path}, {label})`
   Switch Neovim's working directory to `path` and manage the session.
   `label` (optional) is used in notifications; defaults to `path`.
-  See |winter-sessions| for the full switching algorithm.
+  See |winter-sessions| for the full switching algorithm. >lua
+    require("winter").switch_to("/abs/path/to/worktree", "alpha/winter")
+<
 
 ==============================================================================
 SESSION BEHAVIOUR                                              *winter-sessions*
@@ -516,10 +615,11 @@ automatically. |winter.switch_to()| applies the following algorithm:
 4. If no session file exists yet and `create_sessions = true`:
    Create one with `mksession!` so future switches restore it.
 
-Session files are stored in `session_dir` with a deterministic filename:
-the absolute path with every non-alphanumeric character replaced by `_` and a
-`.vim` extension appended. (`_` is used instead of `%` or `#` because those
-are special in Vim Ex-command file arguments and break `:mksession`/`:source`.)
+Session files are stored in `session_dir` with a deterministic filename: the
+absolute path with every non-alphanumeric character replaced by `_`, then `_`
+and the first 8 characters of the path's SHA-256, then `.vim`. (`_` is used
+instead of `%` or `#` because those are special in Vim Ex-command file
+arguments and break `:mksession`/`:source`.)
 
 Both `mksession!` and `source` are wrapped in `pcall`. On failure the plugin
 falls back gracefully to the plain `:cd` with a WARN notification — it never
@@ -565,32 +665,45 @@ The health check reports:
     degrade to an ERROR notify when invoked.
 
 ==============================================================================
-DEVELOPMENT                                                   *winter-development*
+WHERE THE DATA COMES FROM                                          *winter-data*
 
-Source layout: >
-  lua/winter/init.lua        -- public API, and the composition root
-  lua/winter/config.lua      -- default config + validation
-  lua/winter/core/           -- process, cli, git, workspace, session
-  lua/winter/status/         -- the status document; how a checkout's state reads
-  lua/winter/ui/             -- canvas, highlights, cursor, help, key isolation
-  lua/winter/dashboard/      -- the dashboard: controller, grid, navigation,
-                                search, services, layout, view, paint, keymaps,
-                                actions
-  lua/winter/pickers/        -- worktrees and workspaces pickers
-  lua/winter/diff.lua        -- cross-repo diff viewer (codediff adapter)
-  lua/winter/tui.lua         -- winter's own dashboard in a float
-  lua/winter/health.lua      -- :checkhealth winter
-  plugin/winter.lua          -- plugin file: guards, user commands
-  tests/unit/                -- specs of the pure modules
-  tests/component/           -- the dashboard and commands, driven by keys
-  tests/support/             -- fixtures, fake clients, the dashboard driver
-<
+The workspace:                                                *winter-data-root*
+  The workspace is the nearest directory with a `.winter/config.toml`, looking
+  up from the current buffer's file, then from the working directory. A bare
+  `.winter/` does not count: services leave one, with only logs and state, in
+  each environment. A workspace just chosen in |:WinterWorkspaces| or the
+  dashboard stays the current one while its buffer is current and the working
+  directory stays inside it.
 
-Linting and formatting: >
-  make lint    # stylua --check + luacheck
-  make fmt     # auto-format with stylua
-  make test    # mini.test suite
+  Outside a workspace only |:WinterWorkspaces| opens. The others say this,
+  the diff viewer with its own prefix: >
+    winter.nvim: not inside a winter workspace
 <
+The commands:                                             *winter-data-commands*
+  Each runs in the workspace's root, with `winter_args` after the executable:
+>
+    winter workspace inspect worktrees --json
+    winter workspace status --json
+    winter workspace service status --json
+<
+  They run in the background, so Neovim never waits for them. The worktrees
+  picker opens at once and fills in when the answer arrives; closing it first
+  drops the answer. The first command gives it its list, an array of
+  `{ kind, env, repo, name, label, path }`. `kind` is "worktree", "standalone"
+  or "workspace", and `label` ("alpha/winter", "winter-context") is what the
+  fuzzy finder matches. The workspaces picker finds its list with `find`, and
+  reads the status and git for its preview.
+
+  The dashboard reads the status when it opens, every
+  `dashboard.refresh.status` milliseconds, and when you come back to it from
+  another window or tab. It reads the services every
+  `dashboard.refresh.services` milliseconds. Where the standalones are comes
+  from `inspect worktrees`; their latest commits, and the state of the
+  workspace repo itself, come from git.
+
+  `winter workspace status` exits with an error code when a worktree is dirty,
+  ahead or behind. The plugin takes that as an answer, and only notifies when
+  there is no document.
 
 ==============================================================================
 vim:tw=78:ts=8:ft=help:norl:
