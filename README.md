@@ -11,7 +11,7 @@ winter-nvim brings a [Winter](https://github.com/c5xlabs/winter) workspace into 
 worktree in every environment, with its git state and the services running beside it. Find any of them in a few keys,
 switch to it, or open one diff of everything a feature changes across your repositories.
 
-📚 **Documentation:** <https://paul-gross.github.io/winter-docs/ecosystem/winter-nvim/>
+📚 **Documentation:** <https://winter.c5xlabs.com/docs/ecosystem/winter-nvim/>
 
 ## ✨ Features
 
